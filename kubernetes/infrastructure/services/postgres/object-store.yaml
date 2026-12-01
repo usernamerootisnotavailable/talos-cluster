@@ -1,0 +1,21 @@
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata:
+  name: garage
+  namespace: postgres
+spec:
+  retentionPolicy: ${postgres_backup_retention}
+  configuration:
+    destinationPath: s3://${postgres_bucket}/
+    endpointURL: ${s3_endpoint}
+    s3AddressingStyle: path
+    s3Credentials:
+      accessKeyId:
+        name: postgres-garage
+        key: access-key-id
+      secretAccessKey:
+        name: postgres-garage
+        key: secret-access-key
+      region:
+        name: postgres-garage
+        key: region

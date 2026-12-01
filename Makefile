@@ -1,0 +1,115 @@
+SHELL := /bin/bash
+.SHELLFLAGS := -eu -o pipefail -c
+.DEFAULT_GOAL := help
+
+# OpenTofu is the default. Set TF=terraform to use Terraform instead.
+TF ?= tofu
+SOPS ?= sops
+CONFIG ?= config/infrastructure.sops.yaml
+TALOS_SECRETS ?= talos/secrets.sops.yaml
+CLUSTER_DIR := kubernetes/clusters/main
+BUILD := build
+export SOPS_AGE_KEY_FILE ?= $(HOME)/.config/sops/age/keys.txt
+
+.PHONY: help tools build-dirs secrets-init secrets-edit secrets-rotate schematic \
+	tf-init tf-plan tf-apply tf-destroy talos-config talos-apply talos-bootstrap \
+	kubeconfig flux-bootstrap flux-reconcile garage-init garage-key smoke-test check clean
+
+help:
+	@printf '%s\n' \
+	  'Talos cluster on Proxmox' \
+	  '' \
+	  'Setup:' \
+	  '  make secrets-init                 generate the age key (if missing), encrypt examples, generate Talos secrets' \
+	  '  make secrets-edit FILE=<path>     edit one encrypted file with $EDITOR' \
+	  '  make schematic                    register talos/schematic.yaml and store the returned ID' \
+	  '' \
+	  'Provision:' \
+	  '  make tf-init                      download OpenTofu providers' \
+	  '  make tf-plan                      plan Proxmox ISO download and VMs' \
+	  '  make tf-apply                     create/update the VMs' \
+	  '  make tf-destroy CONFIRM=yes       destroy the VMs (destructive)' \
+	  '' \
+	  'Talos:' \
+	  '  make talos-config                 render per-node machine configs from the TF inventory' \
+	  '  make talos-apply                  apply configs, install Talos, wait for static addresses' \
+	  '  make talos-bootstrap              bootstrap etcd and fetch talosconfig/kubeconfig' \
+	  '  make kubeconfig                   refresh build/kubeconfig' \
+	  '' \
+	  'GitOps:' \
+	  '  make flux-bootstrap               install Flux and the SOPS age secret (needs GITHUB_* env)' \
+	  '  make flux-reconcile               reconcile cluster-settings, controllers, services, apps' \
+	  '  make garage-init                  one-time Garage layout, bucket and key setup' \
+	  '  make garage-key                   print a fresh Garage key pair as a secret snippet' \
+	  '  make smoke-test                   cluster health checks' \
+	  '  make check                        static validation (no cluster required)' \
+	  '' \
+	  'Configuration:' \
+	  '  CONFIG=$(CONFIG)' \
+	  '  TALOS_SECRETS=$(TALOS_SECRETS)' \
+	  '  SOPS_AGE_KEY_FILE=$(SOPS_AGE_KEY_FILE)'
+
+tools:
+	@scripts/check-tools.sh
+
+build-dirs:
+	@mkdir -p $(BUILD)/talos/inventory $(BUILD)/patches $(BUILD)/talos
+
+secrets-init: tools build-dirs
+	@scripts/secrets-init.sh
+
+secrets-edit:
+	@test -n "$(FILE)" || { echo 'usage: make secrets-edit FILE=<path-to-.sops.yaml>'; exit 1; }
+	@$(SOPS) edit "$(FILE)"
+
+secrets-rotate: tools
+	@scripts/secrets-rotate.sh
+
+schematic: tools build-dirs
+	@scripts/schematic.sh
+
+tf-init:
+	@$(TF) -chdir=terraform init
+
+tf-plan: tools build-dirs
+	@$(SOPS) exec-file "$(CONFIG)" 'scripts/tofu.sh plan {}'
+
+tf-apply: tools build-dirs
+	@$(SOPS) exec-file "$(CONFIG)" 'scripts/tofu.sh apply {}'
+
+tf-destroy: tools build-dirs
+	@test "$(CONFIRM)" = "yes" || { echo 'Refusing to destroy. Re-run with CONFIRM=yes.'; exit 1; }
+	@$(SOPS) exec-file "$(CONFIG)" 'scripts/tofu.sh destroy {}'
+
+talos-config: tools build-dirs
+	@$(SOPS) exec-file "$(TALOS_SECRETS)" 'scripts/talos-config.sh {}'
+
+talos-apply: tools
+	@scripts/talos-apply.sh
+
+talos-bootstrap: tools
+	@scripts/talos-bootstrap.sh
+
+kubeconfig: tools
+	@scripts/kubeconfig.sh
+
+flux-bootstrap: tools
+	@scripts/flux-bootstrap.sh
+
+flux-reconcile: tools
+	@scripts/flux-reconcile.sh
+
+garage-init: tools
+	@scripts/garage-init.sh
+
+garage-key: tools
+	@scripts/new-garage-key.sh
+
+smoke-test: tools
+	@scripts/smoke-test.sh
+
+check: tools
+	@scripts/check.sh
+
+clean:
+	rm -rf $(BUILD)

@@ -1,0 +1,25 @@
+apiVersion: k8s.mariadb.com/v1alpha1
+kind: PhysicalBackup
+metadata:
+  name: mariadb-daily
+  namespace: mariadb
+spec:
+  mariaDbRef:
+    name: mariadb
+  schedule:
+    cron: "${mariadb_backup_schedule}"
+  maxRetention: ${mariadb_backup_retention}
+  storage:
+    s3:
+      bucket: ${mariadb_bucket}
+      prefix: physical
+      endpoint: ${s3_endpoint_hostport}
+      region: ${s3_region}
+      accessKeyIdSecretKeyRef:
+        name: mariadb-garage
+        key: access-key-id
+      secretAccessKeySecretKeyRef:
+        name: mariadb-garage
+        key: secret-access-key
+      tls:
+        enabled: false

@@ -1,0 +1,362 @@
+# Troubleshooting
+
+## Bootstrap and Talos
+
+### A VM never reports a DHCP address
+
+The inventory `NODE_DHCP_IP` is empty and `make talos-config` cannot find the
+node.
+
+1. Open the Proxmox console for the VM. The Talos maintenance screen prints the
+   address it received.
+2. If the screen shows no address, the bridge has no DHCP server or the VLAN is
+   wrong.
+3. Confirm the QEMU guest agent is running in the guest. `proxmox.agent` is
+   enabled in OpenTofu, but the Talos ISO must include the
+   `siderolabs/qemu-guest-agent` extension. It is part of `talos/schematic.yaml`,
+   and `talos.installer_image` is derived from the same schematic.
+4. Re-run `make tf-apply` after fixing the network. `local_file` inventory
+   entries refresh with the new address.
+
+### `make talos-config` cannot discover the interface
+
+Set `talos.interface` in `config/infrastructure.sops.yaml`. In a Proxmox VM with
+a virtio NIC it is usually `eth0`, but it can be `ens18` depending on the machine
+type. The maintenance API shows the real name:
+
+```bash
+talosctl --insecure -n <maintenance-ip> get links
+```
+
+Then re-run `make talos-config`.
+
+### `make talos-apply` fails during install
+
+- Check the Proxmox console for the installer error.
+- Verify the install disk. `talos.install_disk` defaults to `/dev/sda`. If the
+  SCSI controller differs, the OS disk may be another device. Use
+  `talosctl get disks --insecure -n <maintenance-ip>` to see the real names.
+- The generated `UnattendedInstallConfig` has `wipe: false`. A disk that already
+  contains a foreign partition table may be rejected. Wipe it from the Talos
+  maintenance shell with `talosctl wipe disk <device>`, then re-apply.
+- Ensure the VM has enough memory. The installer needs the configured 4 GiB on
+  control planes.
+
+### A node boots the installer again after a reboot
+
+The VM has the ISO attached and the disk did not boot. This can wipe the OS disk.
+Check `proxmox.iso_attached` and set it to `false` after the installation. On a
+node that already re-entered maintenance mode, re-check that the OS disk is
+intact before applying config again.
+
+### The API VIP does not answer
+
+- Confirm `talos.api_vip` is set and outside the DHCP range.
+- Check that all control planes show the VIP owner. `talosctl -n <cp> get links`
+  and `talosctl -n <cp> get vip` show the state.
+- Test direct access to port 6443 on a control plane address. If the direct
+  address works, the issue is the VIP advertisement, not the API server.
+- If `api_vip` is empty, the kubeconfig points at the first control plane. That
+  is expected.
+
+### `kubectl` returns certificate errors after a rebuild
+
+Regenerate the kubeconfig:
+
+```bash
+make kubeconfig
+export KUBECONFIG=$PWD/build/kubeconfig
+```
+
+If the cluster was rebuilt from a new secrets bundle, the old kubeconfig and
+talosconfig are invalid. Regenerate both with `make talos-config` and
+`make kubeconfig`.
+
+## Flux
+
+### Kustomization reports a decryption error
+
+```bash
+flux get kustomizations
+kubectl -n flux-system get secret sops-age
+```
+
+Recreate the Secret with the current age key:
+
+```bash
+kubectl -n flux-system create secret generic sops-age \
+  --from-file=age.agekey="$SOPS_AGE_KEY_FILE" \
+  --dry-run=client -o yaml | kubectl apply -f -
+flux reconcile kustomization cluster-settings --with-source
+```
+
+If the age key is post-quantum (`AGE-SECRET-KEY-PQ-`), Flux 2.10 cannot read it.
+Generate a classic key with `age-keygen -pq=false`, update `.sops.yaml`, run
+`make secrets-rotate`, and recreate the Secret.
+
+### Post-build substitution fails
+
+```
+variable 'foo' not found
+```
+
+A manifest uses `${foo}` but the settings Secret has no key `foo`. Add it to
+`settings.sops.yaml`, commit, push, reconcile. `make check` finds this before
+Flux does when the settings file is decryptable.
+
+### HelmRelease stays not ready
+
+```bash
+flux get helmreleases -A
+kubectl -n <namespace> describe pod <pod>
+kubectl -n <namespace> get events --sort-by=.lastTimestamp
+```
+
+Common causes: an image pull failure, a PVC waiting on Longhorn, or a CRD that
+is installed by another release that is not ready. Check `dependsOn` in the
+HelmRelease.
+
+### First reconcile fails with "no matches for kind"
+
+A CRD is not installed yet. Flux retries. If it keeps failing, check that the
+operator HelmRelease is Ready and that the chart installed its CRDs. Look at
+`flux get helmreleases` and `kubectl get crd | grep <group>`.
+
+### A settings change did not take effect
+
+Flux does not automatically re-run dependents when the Secret they substitute
+from changes. Run `make flux-reconcile`.
+
+## Ingress and certificates
+
+### Traefik Service has no external IP
+
+```bash
+kubectl -n traefik get svc traefik
+kubectl -n metallb-system get ipaddresspool,l2advertisement
+kubectl -n metallb-system get pods
+kubectl -n metallb-system logs ds/metallb-speaker
+```
+
+The pool must contain the `ingress_vip` and the speaker must run on a worker. If
+the speaker runs on a control plane only, the worker patch is not applied or the
+DaemonSet node selector is wrong.
+
+### `curl` gets connection refused on the VIP
+
+Check that the VIP is inside the subnet and outside DHCP, that the client is on
+the same L2 segment, and that the MetalLB speaker pod on a worker is Ready. L2
+mode does not cross routers; a client on another subnet needs routing to the VIP.
+
+### The certificate stays in `False`
+
+```bash
+kubectl -n traefik describe certificate cluster-wildcard
+kubectl -n cert-manager get challenges,orders
+kubectl -n cert-manager logs deploy/cert-manager
+```
+
+Common causes:
+
+- The Cloudflare token lacks `Zone:Read` or `DNS:Edit`.
+- The token Secret is not in `cert-manager`. ClusterIssuer credentials are read
+  from the cert-manager namespace by default.
+- The zone does not match the domain in the Certificate.
+- Let's Encrypt rate limits after repeated staging and production attempts.
+
+Use the staging ACME server while iterating, then switch `acme_server` back to
+production and reconcile.
+
+### HTTPS serves the wrong certificate
+
+Traefik's default TLS store points at `cluster-wildcard-tls`. If a router
+specifies its own `tls.secretName`, that certificate wins. Check the
+IngressRoute. For per-host certificates, ensure the Certificate object is Ready.
+
+## Longhorn
+
+### Pods are rejected by Pod Security Admission
+
+```bash
+kubectl -n longhorn-system get events
+```
+
+The namespace must be labelled
+`pod-security.kubernetes.io/enforce: privileged`. The namespace manifest in
+`infrastructure/controllers/namespaces.yaml` does this. If the namespace was
+created manually, label it.
+
+### Longhorn hangs on `iscsid` or cannot attach volumes
+
+The Talos image must include `siderolabs/iscsi-tools` and
+`siderolabs/util-linux-tools`. Check:
+
+```bash
+talosctl -n <worker-ip> get extensions
+```
+
+Rebuild the image from `talos/schematic.yaml`, rerun `make schematic`, update the
+schematic ID, and reinstall or upgrade the nodes.
+
+### Longhorn shows no disk on a worker
+
+```bash
+talosctl -n <worker-ip> get volumestatus
+talosctl -n <worker-ip> get mountstatus
+kubectl -n longhorn-system get nodes.longhorn.io
+```
+
+The worker must have `/var/mnt/longhorn` mounted. If the user volume is missing,
+the disk selector did not match. Compare `talos.longhorn_disk` with the real
+device names from `talosctl get disks`.
+
+### A volume is degraded and cannot rebuild
+
+Check free space on all three workers and the replica count of the volume. With
+three replicas and three workers, one unavailable worker leaves no spare node
+for a rebuild until it returns. This is expected.
+
+## Databases
+
+### PostgreSQL cluster is not Ready
+
+```bash
+kubectl -n postgres get cluster postgres
+kubectl -n postgres get pods
+kubectl -n postgres logs postgres-1 -c postgres
+kubectl -n postgres describe pod postgres-1
+```
+
+Check PVC binding first. If Longhorn is unhealthy, CNPG cannot start.
+
+### PostgreSQL backups fail
+
+```bash
+kubectl -n postgres get objectstore garage -o yaml
+kubectl -n postgres get backup
+kubectl -n postgres logs postgres-1 -c plugin-barman-cloud
+```
+
+The ObjectStore needs an endpoint with the scheme, a region (Garage requires it
+even though it is a local store), path addressing, and the bucket must exist.
+Run `make garage-init` if the bucket or key is missing.
+
+### MariaDB is not Ready
+
+```bash
+kubectl -n mariadb get mariadb
+kubectl -n mariadb get pods
+kubectl -n mariadb get events --sort-by=.lastTimestamp
+```
+
+With replication enabled, the operator waits for the primary before creating
+replicas. A stale PVC from a previous install can block the bootstrap. Remove the
+old PVCs only after confirming the data is disposable.
+
+### Elasticsearch pod crash-loops
+
+```bash
+kubectl -n elasticsearch get elasticsearch
+kubectl -n elasticsearch describe pod elasticsearch-es-default-0
+kubectl -n elasticsearch logs elasticsearch-es-default-0 -c elasticsearch
+```
+
+Check the heap against the container limit. `ES_JAVA_OPTS` is set to
+`-Xms${elasticsearch_heap} -Xmx${elasticsearch_heap}`, and the container limit is
+2 GiB by default. A heap larger than the limit will be killed. Also check that
+the namespace allows privileged pods, which ECK needs for its init container.
+
+### Elasticsearch snapshot repository verification fails
+
+```bash
+kubectl -n elasticsearch logs job/<setup-job>
+```
+
+The setup CronJob runs hourly. It fails when the bucket does not exist, the
+keystore Secret is missing, or the endpoint is unreachable from the Elasticsearch
+pods. Confirm the values in `elasticsearch-s3-keystore` and run
+`make garage-init`.
+
+### Valkey authentication fails
+
+The `default` ACL user password comes from `valkey-auth/default`. Sentinel has its
+own password in `valkey-auth/sentinel`. Reading the wrong key produces
+`WRONGPASS`. If you changed the Secret, restart the StatefulSet so the generated
+ACL configuration is rebuilt.
+
+### Valkey HAProxy never becomes ready
+
+```bash
+kubectl -n valkey get pods
+kubectl -n valkey logs deploy/valkey-haproxy
+kubectl -n valkey exec -it valkey-0 -- valkey-cli -a "$PW" --no-auth-warning INFO replication
+```
+
+HAProxy needs Sentinels to agree on a master. If the Sentinel quorum is not
+healthy, HAProxy has no backend. Check the sentinel pods and their logs.
+
+## Garage
+
+### `make garage-init` cannot find the CLI
+
+The chart image path for the binary is usually `/garage`. The script tries that
+first, then `garage`. If neither exists, inspect the image:
+
+```bash
+kubectl -n garage exec -it <pod> -- ls -l /garage /usr/bin/garage 2>&1
+```
+
+Run the same CLI commands by hand with whichever path exists.
+
+### Layout apply fails
+
+`layout apply` must be called once per version, after all `layout assign`
+commands. If the script failed halfway, inspect:
+
+```bash
+kubectl -n garage exec -it <pod> -- /garage -c /etc/garage.toml layout show
+```
+
+Do not call `layout apply` twice with the same version. Fix the staged changes,
+then apply the next version.
+
+### Garage pods cannot write to the host path
+
+The DaemonSet runs as root on purpose. If you changed the security context back
+to the chart default (UID 1000), the root-owned hostPath directories become
+unwritable. Either restore `runAsUser: 0` or prepare the directories with the
+right owner through a privileged job.
+
+### A bucket is inaccessible after replacing a node
+
+Run `make garage-init` again. It adds missing nodes to the layout and applies a
+new layout version. Data reshards after the change; use `garage stats` to watch
+progress.
+
+## Backups
+
+### Nothing appears in a bucket
+
+- Confirm the bucket exists in `garage-init` output.
+- Confirm the service Secret contains a key that was imported into Garage.
+- Check the service-specific status object and pod logs.
+- For Elasticsearch, the CronJob must have run at least once before SLM can
+  execute.
+
+### Restore fails with "server not found"
+
+PostgreSQL `serverName` in the recovery Cluster must match the original cluster
+name (`postgres`), not the backup bucket name. Check `ObjectStore` and the
+`externalClusters` entry.
+
+## Resource pressure
+
+If the kubelet starts evicting pods, check requests and limits:
+
+```bash
+kubectl top nodes
+kubectl describe node <node> | sed -n '/Allocated resources/,/Events/p'
+```
+
+The default database sizes and Longhorn replicas assume the specified VM sizes.
+Lower the database requests or add workers before raising replica counts.

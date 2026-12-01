@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# Basic, read-only cluster checks. Exits non-zero when a check fails.
+set -euo pipefail
+
+repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+cd "$repo_root"
+
+export KUBECONFIG=${KUBECONFIG:-$repo_root/build/kubeconfig}
+[[ -f "$KUBECONFIG" ]] || { echo "KUBECONFIG not found: $KUBECONFIG" >&2; exit 1; }
+
+failures=0
+check() {
+  local name=$1
+  shift
+  if "$@"; then
+    printf 'PASS  %s\n' "$name"
+  else
+    printf 'FAIL  %s\n' "$name"
+    failures=$((failures + 1))
+  fi
+}
+
+setting() {
+  kubectl -n flux-system get secret cluster-settings -o go-template="{{index .data \"$1\" | base64decode}}"
+}
+
+expected_nodes=6
+if [[ -f build/talos/cluster.env ]]; then
+  # shellcheck disable=SC1091
+  source build/talos/cluster.env
+  expected_nodes=$((CONTROLPLANE_COUNT + WORKER_COUNT))
+fi
+
+nodes_ready() {
+  local ready
+  ready=$(kubectl get nodes --no-headers 2>/dev/null | awk '$2 == "Ready" {n++} END {print n+0}')
+  [[ "$ready" -ge "$expected_nodes" ]]
+}
+
+traefik_vip() {
+  local vip actual
+  vip=$(setting ingress_vip)
+  actual=$(kubectl -n traefik get service traefik -o jsonpath='{.status.loadBalancer.ingress[0].ip}' 2>/dev/null || true)
+  [[ -n "$vip" && "$actual" == "$vip" ]]
+}
+
+wildcard_certificate() {
+  local status
+  status=$(kubectl -n traefik get certificate cluster-wildcard -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)
+  [[ "$status" == "True" ]]
+}
+
+postgres_ready() {
+  local status
+  status=$(kubectl -n postgres get cluster postgres -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)
+  [[ "$status" == "True" ]]
+}
+
+mariadb_ready() {
+  local status
+  status=$(kubectl -n mariadb get mariadb mariadb -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)
+  [[ "$status" == "True" ]]
+}
+
+elasticsearch_healthy() {
+  local health
+  health=$(kubectl -n elasticsearch get elasticsearch elasticsearch -o jsonpath='{.status.health}' 2>/dev/null || true)
+  [[ "$health" == "green" || "$health" == "yellow" ]]
+}
+
+valkey_ready() {
+  local pod password
+  pod=$(kubectl -n valkey get pods -o name 2>/dev/null | head -n1) || return 1
+  [[ -n "$pod" ]] || return 1
+  password=$(kubectl -n valkey get secret valkey-auth -o go-template='{{index .data "default" | base64decode}}')
+  kubectl -n valkey exec "$pod" -- valkey-cli -a "$password" --no-auth-warning ping 2>/dev/null | grep -q PONG
+}
+
+garage_healthy() {
+  local pod
+  pod=$(kubectl -n garage get pods -o name 2>/dev/null | head -n1) || return 1
+  [[ -n "$pod" ]] || return 1
+  kubectl -n garage exec "$pod" -- /garage -c /etc/garage.toml status 2>/dev/null | grep -q 'HEALTHY NODES'
+}
+
+backup_objects_exist() {
+  kubectl -n postgres get scheduledbackup postgres-daily >/dev/null 2>&1 &&
+    kubectl -n mariadb get physicalbackup mariadb-daily >/dev/null 2>&1 &&
+    kubectl -n elasticsearch get cronjob elasticsearch-snapshot-setup >/dev/null 2>&1 &&
+    kubectl -n valkey get cronjob valkey-rdb-backup >/dev/null 2>&1
+}
+
+check "nodes Ready ($expected_nodes expected)" nodes_ready
+check "Traefik holds the ingress VIP" traefik_vip
+check "wildcard certificate Ready" wildcard_certificate
+check "PostgreSQL cluster Ready" postgres_ready
+check "MariaDB Ready" mariadb_ready
+check "Elasticsearch healthy" elasticsearch_healthy
+check "Valkey responds to PING" valkey_ready
+check "Garage cluster healthy" garage_healthy
+check "backup schedules exist" backup_objects_exist
+
+echo
+if [[ "$failures" -gt 0 ]]; then
+  echo "$failures check(s) failed. See docs/troubleshooting.md." >&2
+  exit 1
+fi
+
+echo "All checks passed."
+echo "Backup objects: verify a restore from docs/backup-restore.md before relying on them."

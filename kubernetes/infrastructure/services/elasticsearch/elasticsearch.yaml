@@ -1,0 +1,37 @@
+apiVersion: elasticsearch.k8s.elastic.co/v1
+kind: Elasticsearch
+metadata:
+  name: elasticsearch
+  namespace: elasticsearch
+spec:
+  version: ${elasticsearch_image}
+  nodeSets:
+    - name: default
+      count: ${elasticsearch_instances}
+      config:
+        node.store.allow_mmap: false
+      podTemplate:
+        spec:
+          containers:
+            - name: elasticsearch
+              env:
+                - name: ES_JAVA_OPTS
+                  value: "-Xms${elasticsearch_heap} -Xmx${elasticsearch_heap}"
+              resources:
+                requests:
+                  cpu: 250m
+                  memory: 2Gi
+                limits:
+                  memory: 2Gi
+      volumeClaimTemplates:
+        - metadata:
+            name: elasticsearch-data
+          spec:
+            accessModes:
+              - ReadWriteOnce
+            storageClassName: ${storage_class}
+            resources:
+              requests:
+                storage: ${elasticsearch_storage}
+  secureSettings:
+    - secretName: elasticsearch-s3-keystore

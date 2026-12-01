@@ -1,0 +1,14 @@
+apiVersion: k8s.mariadb.com/v1alpha1
+kind: User
+metadata:
+  name: app
+  namespace: mariadb
+spec:
+  mariaDbRef:
+    name: mariadb
+  name: app
+  host: "%"
+  passwordSecretKeyRef:
+    name: mariadb-app
+    key: password
+  maxUserConnections: 100

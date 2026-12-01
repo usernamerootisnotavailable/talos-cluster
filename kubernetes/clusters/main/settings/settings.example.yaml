@@ -1,0 +1,56 @@
+# Template for the GitOps settings Secret.
+#
+# `make secrets-init` encrypts this file to settings.sops.yaml. Flux decrypts
+# that Secret and uses its values for ${placeholder} substitution in the
+# manifests under kubernetes/.
+#
+# Every key below is required. See docs/configuration.md.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: cluster-settings
+  namespace: flux-system
+type: Opaque
+stringData:
+  cluster_name: homelab
+  domain: example.com
+  acme_email: admin@example.com
+  acme_server: https://acme-v02.api.letsencrypt.org/directory
+  ingress_vip: 10.10.0.50
+  storage_class: longhorn
+  s3_endpoint: http://garage.garage.svc.cluster.local:3900
+  s3_endpoint_hostport: garage.garage.svc.cluster.local:3900
+  s3_region: garage
+  garage_s3_root_domain: .s3.garage.internal
+  garage_capacity: 450G
+  longhorn_replicas: "3"
+  longhorn_bucket: longhorn-backups
+  traefik_replicas: "2"
+  postgres_image: ghcr.io/cloudnative-pg/postgresql:18.7
+  postgres_instances: "3"
+  postgres_storage: 50Gi
+  postgres_bucket: postgres-backups
+  postgres_backup_schedule: 0 0 3 * * *
+  postgres_backup_retention: 30d
+  mariadb_image: mariadb:12.3
+  mariadb_replicas: "3"
+  mariadb_storage: 50Gi
+  mariadb_bucket: mariadb-backups
+  mariadb_backup_schedule: 0 3 * * *
+  mariadb_backup_retention: 720h
+  elasticsearch_image: 9.4.10
+  elasticsearch_instances: "3"
+  elasticsearch_storage: 50Gi
+  elasticsearch_heap: 1g
+  elasticsearch_bucket: elasticsearch-snapshots
+  elasticsearch_backup_schedule: 0 30 3 * * ?
+  elasticsearch_backup_retention: 30d
+  valkey_image: 9.2.1
+  valkey_replicas: "3"
+  valkey_sentinel_replicas: "3"
+  valkey_haproxy_replicas: "2"
+  valkey_storage: 10Gi
+  valkey_bucket: valkey-backups
+  valkey_backup_schedule: 15 3 * * *
+  valkey_backup_retention: 30d
+  demo_host: demo

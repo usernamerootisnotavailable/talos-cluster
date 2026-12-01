@@ -1,0 +1,25 @@
+apiVersion: k8s.mariadb.com/v1alpha1
+kind: MariaDB
+metadata:
+  name: mariadb
+  namespace: mariadb
+spec:
+  image: ${mariadb_image}
+  replicas: ${mariadb_replicas}
+  port: 3306
+  rootPasswordSecretKeyRef:
+    name: mariadb-root
+    key: password
+  storage:
+    storageClassName: ${storage_class}
+    size: ${mariadb_storage}
+  resources:
+    requests:
+      cpu: 100m
+      memory: 512Mi
+    limits:
+      memory: 2Gi
+  # The operator still labels async replication as alpha; semi-sync is left off
+  # to keep the setup small. See docs/services.md for the Galera alternative.
+  replication:
+    enabled: true

@@ -1,0 +1,26 @@
+# Generated build output (decrypted configs, rendered Talos manifests, inventories)
+/build/
+
+# OpenTofu / Terraform working state
+/terraform/.terraform/
+/terraform/*.tfstate
+/terraform/*.tfstate.*
+*.tfplan
+*.tfplan.*
+
+# Decrypted or local secret material
+*.agekey
+*.age.key
+/talos/secrets.plain.yaml
+*.decrypted.*
+
+# Local cluster access
+kubeconfig
+*kubeconfig
+talosconfig
+*talosconfig
+
+# Editor and OS noise
+.DS_Store
+*.swp
+*~

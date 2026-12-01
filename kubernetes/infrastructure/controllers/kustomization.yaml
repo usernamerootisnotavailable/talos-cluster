@@ -1,0 +1,15 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespaces.yaml
+  - repositories.yaml
+  - metallb/helmrelease.yaml
+  - cert-manager/helmrelease.yaml
+  - cert-manager/cloudflare-api-token.sops.yaml
+  - longhorn/helmrelease.yaml
+  - longhorn/longhorn-backup-credentials.sops.yaml
+  - cnpg/helmrelease.yaml
+  - cnpg/plugin-barman-cloud.yaml
+  - mariadb-operator/helmrelease-crds.yaml
+  - mariadb-operator/helmrelease.yaml
+  - eck/helmrelease.yaml

@@ -1,0 +1,16 @@
+# SOPS creation rules.
+#
+# The recipient below is intentionally invalid so that encryption fails closed
+# until `make secrets-init` replaces it with your age public key.
+#
+# Rules:
+#   * config/ and talos/ files are plain configuration documents, so every
+#     scalar value is encrypted.
+#   * Kubernetes manifests only need data/stringData encrypted, which keeps
+#     metadata readable in git diffs.
+creation_rules:
+  - path_regex: ^(config|talos)/.*\.sops\.yaml$
+    age: REPLACE_WITH_YOUR_AGE_PUBLIC_KEY
+  - path_regex: .*\.sops\.yaml$
+    encrypted_regex: ^(data|stringData)$
+    age: REPLACE_WITH_YOUR_AGE_PUBLIC_KEY

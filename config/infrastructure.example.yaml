@@ -1,0 +1,85 @@
+# Template for config/infrastructure.sops.yaml.
+#
+# `make secrets-init` encrypts this file to config/infrastructure.sops.yaml.
+# Replace every placeholder with your own value once, in the encrypted copy.
+# See docs/configuration.md for the meaning of each field.
+
+proxmox:
+  endpoint: https://pve.example.com:8006/
+  api_token_id: terraform@pve!talos
+  api_token_secret: REPLACE_WITH_PROXMOX_API_TOKEN_SECRET
+  insecure: true
+  node_name: pve
+  iso_datastore_id: local
+  os_datastore_id: local-lvm
+  data_datastore_id: local-lvm
+  bridge: vmbr0
+  vlan_id: 20
+  tags:
+    - talos
+    - kubernetes
+  vm_id_start: 300
+  cpu_type: host
+  iso_attached: true
+
+talos:
+  version: v1.14.7
+  arch: amd64
+  kubernetes_version: 1.37.1
+  schematic_id: REPLACE_WITH_IMAGE_FACTORY_SCHEMATIC_ID
+  cluster_name: homelab
+  dns_domain: cluster.local
+  api_vip: 10.10.0.10
+  pod_cidr: 10.244.0.0/16
+  service_cidr: 10.96.0.0/12
+  gateway: 10.10.0.1
+  prefix_length: 24
+  nameservers:
+    - 10.10.0.1
+    - 1.1.1.1
+  install_disk: /dev/sda
+  longhorn_disk: /dev/sdb
+  garage_disk: /dev/sdc
+  # Leave empty to auto-detect the management interface through the Talos
+  # maintenance API. Set it (for example eth0) if discovery fails.
+  interface: ""
+
+vm_defaults:
+  controlplane:
+    cores: 4
+    memory_mib: 4096
+    os_disk_gb: 40
+  worker:
+    cores: 6
+    memory_mib: 24576
+    os_disk_gb: 40
+    longhorn_disk_gb: 100
+    garage_disk_gb: 500
+
+controlplanes:
+  - name: cp-1
+    ip: 10.10.0.11
+    vm_id: 301
+    mac: ""
+  - name: cp-2
+    ip: 10.10.0.12
+    vm_id: 302
+    mac: ""
+  - name: cp-3
+    ip: 10.10.0.13
+    vm_id: 303
+    mac: ""
+
+workers:
+  - name: worker-1
+    ip: 10.10.0.21
+    vm_id: 311
+    mac: ""
+  - name: worker-2
+    ip: 10.10.0.22
+    vm_id: 312
+    mac: ""
+  - name: worker-3
+    ip: 10.10.0.23
+    vm_id: 313
+    mac: ""

@@ -1,0 +1,70 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: valkey-rdb-backup
+  namespace: valkey
+spec:
+  schedule: "${valkey_backup_schedule}"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        spec:
+          restartPolicy: Never
+          initContainers:
+            - name: dump
+              image: valkey/valkey:${valkey_image}
+              command:
+                - /bin/sh
+                - -c
+                - valkey-cli -h valkey-haproxy -p 6379 -a "$VALKEY_PASSWORD" --no-auth-warning --rdb /backup/dump.rdb
+              env:
+                - name: VALKEY_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: valkey-auth
+                      key: default
+              volumeMounts:
+                - name: backup
+                  mountPath: /backup
+          containers:
+            - name: upload
+              image: rclone/rclone:1.68.0
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  set -eu
+                  ts=$(date -u +%Y%m%dT%H%M%SZ)
+                  rclone copy /backup/dump.rdb ":garage:${valkey_bucket}/rdb/dump-$ts.rdb" --s3-no-check-bucket
+                  rclone delete ":garage:${valkey_bucket}/rdb" --min-age ${valkey_backup_retention}
+              env:
+                - name: RCLONE_CONFIG_GARAGE_TYPE
+                  value: s3
+                - name: RCLONE_CONFIG_GARAGE_PROVIDER
+                  value: Other
+                - name: RCLONE_CONFIG_GARAGE_ENDPOINT
+                  value: ${s3_endpoint}
+                - name: RCLONE_CONFIG_GARAGE_REGION
+                  value: ${s3_region}
+                - name: RCLONE_CONFIG_GARAGE_FORCE_PATH_STYLE
+                  value: "true"
+                - name: RCLONE_CONFIG_GARAGE_ACCESS_KEY_ID
+                  valueFrom:
+                    secretKeyRef:
+                      name: valkey-garage
+                      key: access-key-id
+                - name: RCLONE_CONFIG_GARAGE_SECRET_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: valkey-garage
+                      key: secret-access-key
+              volumeMounts:
+                - name: backup
+                  mountPath: /backup
+          volumes:
+            - name: backup
+              emptyDir: {}

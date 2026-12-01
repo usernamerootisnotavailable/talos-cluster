@@ -1,0 +1,38 @@
+# Rendered for worker nodes. The two dedicated virtio-scsi data disks are
+# exposed as Talos user volumes and bind-mounted into the kubelet so Longhorn
+# and Garage can use them as hostPath volumes.
+apiVersion: v1alpha1
+kind: UserVolumeConfig
+name: longhorn
+provisioning:
+  diskSelector:
+    match: disk.dev_path == "${LONGHORN_DISK}"
+filesystem:
+  type: xfs
+---
+apiVersion: v1alpha1
+kind: UserVolumeConfig
+name: garage
+provisioning:
+  diskSelector:
+    match: disk.dev_path == "${GARAGE_DISK}"
+filesystem:
+  type: xfs
+---
+machine:
+  kubelet:
+    extraMounts:
+      - destination: /var/mnt/longhorn
+        type: bind
+        source: /var/mnt/longhorn
+        options:
+          - bind
+          - rshared
+          - rw
+      - destination: /var/mnt/garage
+        type: bind
+        source: /var/mnt/garage
+        options:
+          - bind
+          - rshared
+          - rw

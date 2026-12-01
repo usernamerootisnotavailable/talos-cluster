@@ -1,0 +1,11 @@
+apiVersion: k8s.mariadb.com/v1alpha1
+kind: Database
+metadata:
+  name: app
+  namespace: mariadb
+spec:
+  mariaDbRef:
+    name: mariadb
+  name: app
+  characterSet: utf8mb4
+  collate: utf8mb4_unicode_ci

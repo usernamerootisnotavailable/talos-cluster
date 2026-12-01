@@ -1,0 +1,11 @@
+# Talos Image Factory schematic for the cluster.
+#
+# iscsi-tools and util-linux-tools are required by Longhorn. qemu-guest-agent is
+# used by the bootstrap scripts to discover the maintenance-mode address and by
+# Proxmox for clean shutdowns.
+customization:
+  systemExtensions:
+    officialExtensions:
+      - siderolabs/iscsi-tools
+      - siderolabs/util-linux-tools
+      - siderolabs/qemu-guest-agent

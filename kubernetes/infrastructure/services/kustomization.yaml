@@ -1,0 +1,26 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - metallb/ip-address-pool.yaml
+  - metallb/l2-advertisement.yaml
+  - tls/cluster-issuer.yaml
+  - tls/wildcard-certificate.yaml
+  - traefik/helmrelease.yaml
+  - garage/helmrelease.yaml
+  - garage/rpc-secret.sops.yaml
+  - postgres/credentials.sops.yaml
+  - postgres/object-store.yaml
+  - postgres/cluster.yaml
+  - postgres/scheduled-backup.yaml
+  - mariadb/credentials.sops.yaml
+  - mariadb/mariadb.yaml
+  - mariadb/database.yaml
+  - mariadb/user.yaml
+  - mariadb/grant.yaml
+  - mariadb/physical-backup.yaml
+  - elasticsearch/s3-keystore.sops.yaml
+  - elasticsearch/elasticsearch.yaml
+  - elasticsearch/snapshot-setup-cronjob.yaml
+  - valkey/credentials.sops.yaml
+  - valkey/helmrelease.yaml
+  - valkey/backup-cronjob.yaml

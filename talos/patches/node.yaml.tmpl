@@ -1,0 +1,14 @@
+# Rendered per node with the discovered or configured management interface.
+apiVersion: v1alpha1
+kind: HostnameConfig
+auto:
+  $patch: delete
+hostname: ${NODE_NAME}
+---
+apiVersion: v1alpha1
+kind: LinkConfig
+name: ${INTERFACE}
+addresses:
+  - address: ${NODE_IP}/${PREFIX_LENGTH}
+routes:
+  - gateway: ${GATEWAY}

@@ -1,0 +1,115 @@
+# Talos on Proxmox
+
+A reproducible six-node Kubernetes cluster on Proxmox VE. The VMs are defined in
+OpenTofu with the bpg/proxmox provider, the operating system is Talos Linux, and
+everything inside the cluster is reconciled by Flux from this repository.
+
+The repository is a working template. Every environment-specific value (node
+addresses, domain, sizes, credentials) lives in SOPS-encrypted files. The public
+tree contains structure, examples and documentation only.
+
+## What runs
+
+| Layer | Component | Version |
+| --- | --- | --- |
+| Nodes | Talos Linux, Kubernetes | 1.14.7, 1.37.1 |
+| Provisioning | OpenTofu, bpg/proxmox | 1.8+, 0.124.0 |
+| GitOps | Flux | 2.10.1 |
+| Ingress | MetalLB, Traefik | 0.16.2, chart 43.0.0 |
+| Certificates | cert-manager, Let's Encrypt via Cloudflare DNS-01 | chart v1.21.3 |
+| Storage | Longhorn | 1.13.0 |
+| Object storage | Garage | 2.6.0, chart 0.10.7 |
+| PostgreSQL | CloudNativePG, Barman Cloud plugin | 1.30.2, chart 0.29.2, 0.9.0 |
+| MariaDB | mariadb-operator | 26.10.2 |
+| Elasticsearch | ECK | 3.5.0, Elasticsearch 9.4.10 |
+| Valkey | valkey-helm | chart 1.1.0, Valkey 9.2.1 |
+
+Cluster shape:
+
+- 3 control planes: 4 vCPU, 4 GiB RAM, 40 GB OS disk.
+- 3 workers: 6 vCPU, 24 GiB RAM, 40 GB OS disk, 100 GB Longhorn disk, 500 GB Garage disk.
+- One MetalLB VIP serves Traefik. A separate Talos virtual IP serves the Kubernetes API.
+- Longhorn stores database and application PVCs with three replicas.
+- Garage runs one pod per worker on the dedicated disk and stores backups from
+  PostgreSQL, MariaDB, Elasticsearch, Valkey and Longhorn in separate buckets.
+
+All sizes, counts, address ranges and names are parameters. See
+[docs/configuration.md](docs/configuration.md).
+
+## Layout
+
+```
+config/            encrypted infrastructure input (Proxmox and Talos topology)
+terraform/         OpenTofu definitions for the six VMs
+talos/             Image Factory schematic and machine config patch templates
+scripts/           bootstrap, secret, validation and Garage helpers
+kubernetes/        Flux entrypoint plus controllers, services and demo app
+docs/              operator documentation
+ai/                instructions and context for AI agents
+```
+
+## Quick start
+
+1. Read [docs/prerequisites.md](docs/prerequisites.md) and collect the Proxmox,
+   Cloudflare and GitHub credentials.
+2. Run `make secrets-init`, then edit every generated `*.sops.yaml` file with
+   `make secrets-edit FILE=...`.
+3. Run `make schematic` to register the Talos image extensions and store the
+   schematic ID.
+4. Run `make tf-init` and `make tf-apply` to create the VMs.
+5. Run `make talos-config`, `make talos-apply` and `make talos-bootstrap`.
+6. Push the repository and run `make flux-bootstrap` with your GitHub token.
+7. After Flux has reconciled, run `make garage-init`, create the DNS records,
+   and run `make smoke-test`.
+
+The detailed sequence, with expected output and failure handling, is in
+[docs/bootstrap.md](docs/bootstrap.md).
+
+## Security model
+
+- SOPS encrypts configuration files with an age key. The key is not in this
+  repository. `make secrets-init` creates a classic X25519 key because Flux
+  2.10 cannot read the post-quantum key format that age 1.4 generates by
+  default.
+- Flux decrypts in-cluster Secrets with the `sops-age` Secret created by
+  `scripts/flux-bootstrap.sh`.
+- The Proxmox API token and the Cloudflare API token are encrypted in the same
+  way. The GitHub token used for `flux bootstrap` is read from the environment
+  and never stored.
+- Terraform state stays local and git-ignored. It does not contain the Proxmox
+  token or the Talos secrets bundle.
+- The Talos secrets bundle is committed as `talos/secrets.sops.yaml`. Keep a
+  copy of the age key outside the repository; without it the cluster cannot be
+  recovered.
+
+See [docs/secrets.md](docs/secrets.md) for the full model and rotation steps.
+
+## Documentation
+
+| Document | Contents |
+| --- | --- |
+| [Architecture](docs/architecture.md) | Component map, network, storage, decisions |
+| [Prerequisites](docs/prerequisites.md) | Tools, Proxmox token, Cloudflare token, networking |
+| [Configuration reference](docs/configuration.md) | Every parameter and where it lives |
+| [Bootstrap runbook](docs/bootstrap.md) | First build from empty Proxmox host |
+| [Secrets and rotation](docs/secrets.md) | SOPS workflow and key rotation |
+| [Using the platform services](docs/services.md) | Database endpoints, credentials, ingress |
+| [Operations](docs/operations.md) | Upgrades, scaling, node replacement |
+| [Backup and restore](docs/backup-restore.md) | Schedules, restores, off-site plan |
+| [Troubleshooting](docs/troubleshooting.md) | Common failures and fixes |
+
+AI agents should start with [ai/AGENTS.md](ai/AGENTS.md). That directory is
+intentionally separate from the human documentation and is not audited with the
+writing guidelines used for `docs/`.
+
+## Scope
+
+Included: the six VMs, Talos bootstrap, Flux, ingress with automatic
+certificates, Longhorn, Garage, four managed data services, backup schedules and
+operator documentation.
+
+Not included: monitoring and alerting, automated DNS records, CIS hardening,
+and the restic export of Garage buckets to off-site drives. The off-site design
+is described in [docs/backup-restore.md](docs/backup-restore.md).
+
+There is no license file yet.
