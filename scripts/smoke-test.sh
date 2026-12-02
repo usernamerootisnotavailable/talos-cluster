@@ -25,16 +25,47 @@ setting() {
 }
 
 expected_nodes=6
+expected_workers=3
 if [[ -f build/talos/cluster.env ]]; then
   # shellcheck disable=SC1091
   source build/talos/cluster.env
   expected_nodes=$((CONTROLPLANE_COUNT + WORKER_COUNT))
+  expected_workers=$WORKER_COUNT
 fi
 
 nodes_ready() {
   local ready
   ready=$(kubectl get nodes --no-headers 2>/dev/null | awk '$2 == "Ready" {n++} END {print n+0}')
   [[ "$ready" -ge "$expected_nodes" ]]
+}
+
+worker_label_ready() {
+  local count
+  count=$(kubectl get nodes -l node-role.kubernetes.io/worker --no-headers 2>/dev/null | wc -l | tr -d ' ')
+  [[ "$count" -ge "$expected_workers" ]]
+}
+
+metallb_speaker_ready() {
+  local ready
+  ready=$(kubectl -n metallb-system get daemonset metallb-speaker \
+    -o jsonpath='{.status.numberReady}' 2>/dev/null || true)
+  [[ "${ready:-0}" -ge "$expected_workers" ]]
+}
+
+longhorn_nodes_ready() {
+  local count
+  count=$(kubectl -n longhorn-system get nodes.longhorn.io --no-headers 2>/dev/null | wc -l | tr -d ' ')
+  [[ "$count" -ge "$expected_workers" ]]
+}
+
+admission_labels() {
+  local ns
+  for ns in metallb-system garage longhorn-system; do
+    kubectl get namespace "$ns" --show-labels 2>/dev/null |
+      grep -q 'pod-security.kubernetes.io/enforce=privileged' || return 1
+  done
+  kubectl get namespace elasticsearch --show-labels 2>/dev/null |
+    grep -q 'pod-security.kubernetes.io/enforce=baseline' || return 1
 }
 
 traefik_vip() {
@@ -91,6 +122,10 @@ backup_objects_exist() {
 }
 
 check "nodes Ready ($expected_nodes expected)" nodes_ready
+check "worker role label on $expected_workers nodes" worker_label_ready
+check "MetalLB speaker ready on $expected_workers nodes" metallb_speaker_ready
+check "Longhorn registered $expected_workers nodes" longhorn_nodes_ready
+check "namespace admission labels are correct" admission_labels
 check "Traefik holds the ingress VIP" traefik_vip
 check "wildcard certificate Ready" wildcard_certificate
 check "PostgreSQL cluster Ready" postgres_ready

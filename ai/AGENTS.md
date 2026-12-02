@@ -30,6 +30,10 @@ operator documentation.
    operator that provides the CRD goes in `infrastructure/controllers`.
 10. Update the version table in `README.md` and `docs/configuration.md` when a
     chart or image version changes.
+11. Do not set `node-role.kubernetes.io/*` labels in `KubeNodeConfig`. Kubernetes
+    NodeRestriction rejects role labels from the kubelet identity. Worker role
+    labels are applied with the admin kubeconfig by `scripts/label-workers.sh`
+    (`make workers-label`).
 
 ## Repository map
 
@@ -42,6 +46,7 @@ operator documentation.
 | `talos/patches/*.tmpl` | Machine config patch templates rendered by `scripts/talos-config.sh` |
 | `talos/secrets.sops.yaml` | Encrypted Talos PKI bundle (user-generated) |
 | `scripts/` | Bootstrap and validation entrypoints |
+| `scripts/label-workers.sh` | Applies the worker role label with the admin kubeconfig |
 | `kubernetes/clusters/main/` | Flux entrypoint, Kustomization objects, settings Secret |
 | `kubernetes/infrastructure/controllers/` | Namespaces, HelmRepositories, MetalLB, cert-manager, Longhorn, CNPG, Barman plugin, MariaDB operator, ECK |
 | `kubernetes/infrastructure/services/` | Pool, ClusterIssuer, wildcard Certificate, Traefik, Garage, databases, backup schedules |
@@ -65,6 +70,15 @@ operator documentation.
 - Garage runs as a DaemonSet with hostPath data and UID 0 because the chart
   cannot chown root-owned host directories. Node identity lives in
   `/var/mnt/garage/meta`.
+- Workers need `node-role.kubernetes.io/worker` for MetalLB, Longhorn and
+  Garage. Talos cannot set that label through the kubelet (`NodeRestriction`
+  rejects role labels); `scripts/label-workers.sh` applies it with the admin
+  kubeconfig. It runs from `talos-bootstrap.sh` and `talos-apply.sh` when a
+  kubeconfig exists.
+- Talos enforces PSA `baseline` by default. `longhorn-system`,
+  `metallb-system` (speaker hostNetwork and `NET_RAW`) and `garage` (hostPath)
+  are privileged. `elasticsearch` is intentionally `baseline`: ECK's init
+  containers are unprivileged and mmap is disabled.
 - Garage layout and bucket setup are not declarative. `scripts/garage-init.sh`
   is the supported path and is idempotent.
 - Flux substitutions come from the decrypted `cluster-settings` Secret. A
@@ -84,6 +98,7 @@ make secrets-edit FILE=...  # edit one encrypted file
 make schematic              # register talos/schematic.yaml, store its ID
 make tf-init tf-plan tf-apply
 make talos-config talos-apply talos-bootstrap
+make workers-label          # cluster-admin role label, idempotent
 make flux-bootstrap         # requires GITHUB_OWNER, GITHUB_REPO, GITHUB_TOKEN
 make flux-reconcile
 make garage-init

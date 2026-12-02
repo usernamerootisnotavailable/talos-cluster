@@ -60,4 +60,12 @@ for role in controlplane worker; do
   done
 done
 
+if [[ -f "$repo_root/$build/kubeconfig" ]]; then
+  echo "==> applying the worker role label with the admin kubeconfig"
+  "$repo_root/scripts/label-workers.sh"
+else
+  echo "==> no kubeconfig yet; worker labels will be applied by 'make talos-bootstrap'"
+  echo "    (later workers: 'make workers-label')"
+fi
+
 echo "==> all nodes applied; next: make talos-bootstrap"

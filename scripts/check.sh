@@ -27,6 +27,53 @@ for script in scripts/*.sh; do
   fi
 done
 
+echo "==> scheduling and admission invariants"
+
+namespace_enforces() {
+  local ns=$1 level=$2
+  awk -v ns="$ns" -v level="$level" '
+    BEGIN { RS="---" }
+    $0 ~ ("name:[[:space:]]*" ns "([[:space:]]|$)") &&
+    $0 ~ ("pod-security.kubernetes.io/enforce:[[:space:]]*" level "([[:space:]]|$)") { found=1 }
+    END { exit(found ? 0 : 1) }
+  ' kubernetes/infrastructure/controllers/namespaces.yaml
+}
+
+for ns in metallb-system garage longhorn-system; do
+  if namespace_enforces "$ns" privileged; then
+    pass "namespace $ns enforces privileged"
+  else
+    fail "namespace $ns must enforce privileged"
+  fi
+done
+
+if namespace_enforces elasticsearch baseline; then
+  pass "namespace elasticsearch enforces baseline"
+else
+  fail "namespace elasticsearch must enforce baseline"
+fi
+
+if grep -q 'node-role.kubernetes.io/worker' talos/patches/worker.yaml.tmpl; then
+  fail "worker role label must not be set through machine config (NodeRestriction rejects it)"
+else
+  pass "worker role label is absent from the machine config"
+fi
+
+if [[ -x scripts/label-workers.sh ]] &&
+  grep -q 'kubectl label node' scripts/label-workers.sh &&
+  grep -q 'node-role.kubernetes.io/worker' scripts/label-workers.sh; then
+  pass "worker label script applies the role label with kubectl"
+else
+  fail "scripts/label-workers.sh must apply node-role.kubernetes.io/worker"
+fi
+
+if grep -q 'label-workers.sh' scripts/talos-bootstrap.sh &&
+  grep -q 'label-workers.sh' scripts/talos-apply.sh; then
+  pass "worker label script is wired into bootstrap and apply"
+else
+  fail "worker label script is not wired into talos-bootstrap.sh and talos-apply.sh"
+fi
+
 echo "==> OpenTofu"
 if "$TF_BIN" -chdir=terraform fmt -check -recursive >/dev/null 2>&1; then
   pass "tofu fmt"

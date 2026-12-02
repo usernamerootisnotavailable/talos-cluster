@@ -105,6 +105,8 @@ The `sops-age` Secret is not managed by bootstrap. It survives the upgrade.
 2. Run `make tf-apply` to create the VM. The ISO must still be attached for a
    new VM (`proxmox.iso_attached: true`).
 3. Run `make talos-config` and `make talos-apply`. Existing nodes are skipped.
+   When `build/kubeconfig` already exists, `talos-apply` also applies the worker
+   role label. If it does not, run `make workers-label`.
 4. Add the new Garage node to the layout:
 
    ```bash
@@ -116,6 +118,20 @@ The `sops-age` Secret is not managed by bootstrap. It survives the upgrade.
 
 If the new worker should not hold Garage data, stop the DaemonSet from
 scheduling there with a node label and a nodeSelector change before joining.
+
+## Worker role labels
+
+The cluster selects workers with `node-role.kubernetes.io/worker`. Kubernetes
+NodeRestriction rejects that label when it is applied by the kubelet, so it
+cannot be set through `KubeNodeConfig` or the old `nodeLabels` field.
+`make workers-label` applies it through the admin kubeconfig, and
+`make talos-bootstrap` and `make talos-apply` call that target at the right
+points.
+
+Labels survive a reboot, but a rebuilt or reset node registers as a new Node
+object and loses them. Run `make workers-label` after any node replacement.
+`kubectl label node <node> node-role.kubernetes.io/worker=""` is the underlying
+operation if the script is not available.
 
 ## Removing a worker
 
@@ -150,7 +166,8 @@ capacity before removing the node.
 1. Remove it from the Garage layout if it will not come back.
 2. Create a new VM with a new name, address and VM ID.
 3. Apply the Talos configuration. The new node gets a new Garage node ID; the old
-   node's data is redistributed by the layout change.
+   node's data is redistributed by the layout change. The new Node object needs
+   the worker role label again, so run `make workers-label` after it registers.
 4. Run `make garage-init` to add the new node.
 5. Verify Longhorn replica rebuilds with `kubectl -n longhorn-system get replicas`.
 

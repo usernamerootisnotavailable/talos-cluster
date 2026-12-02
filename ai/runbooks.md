@@ -110,16 +110,21 @@ tree encrypted to a temporary test key.
 
 1. Add an entry under `workers` in the encrypted infrastructure file.
 2. `make tf-apply` with `iso_attached: true` for the new VM.
-3. `make talos-config`, `make talos-apply`. Existing nodes are skipped.
+3. `make talos-config`, `make talos-apply`. Existing nodes are skipped. When
+   `build/kubeconfig` exists, `talos-apply` runs `make workers-label`; otherwise
+   run it after bootstrap.
 4. `make garage-init` to add the node to the layout.
-5. Verify Longhorn sees the new disk: `kubectl -n longhorn-system get nodes.longhorn.io`.
+5. Verify the worker label and Longhorn: `kubectl get nodes -l
+   node-role.kubernetes.io/worker`, `kubectl -n longhorn-system get
+   nodes.longhorn.io`.
 
 ## Replace a worker
 
 1. Remove the old node from the Garage layout (status, layout remove, layout
    apply next version).
 2. Provision a new entry with a new name, IP and VM ID.
-3. `make tf-apply`, `make talos-config`, `make talos-apply`, `make garage-init`.
+3. `make tf-apply`, `make talos-config`, `make talos-apply`, `make
+   workers-label`, `make garage-init`.
 4. Confirm Longhorn replica rebuilds and run `make smoke-test`.
 
 ## Restore PostgreSQL
@@ -137,8 +142,10 @@ namespace first. Do not reuse the running Cluster name.
    `make talos-config`.
 4. Install failure: Proxmox console, then `talosctl get disks --insecure`.
 5. `make talos-apply` timeout: `talosctl -n <ip> version`, `dmesg`, `services`.
-6. Flux decryption: check `sops-age` and the age key format.
-7. Missing substitution: `make check`.
+6. Worker label missing after join: run `make workers-label`; do not add role
+   labels to `KubeNodeConfig`.
+7. Flux decryption: check `sops-age` and the age key format.
+8. Missing substitution: `make check`.
 
 ## Verify after any change
 
@@ -148,6 +155,8 @@ make smoke-test          # cluster reachable only
 flux get kustomizations
 flux get helmreleases -A
 kubectl get nodes
+kubectl get nodes -l node-role.kubernetes.io/worker
+kubectl get nodes -l node-role.kubernetes.io/control-plane
 ```
 
 Report the commands that ran and the ones that could not run. Do not claim a

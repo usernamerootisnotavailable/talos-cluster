@@ -13,7 +13,8 @@ export SOPS_AGE_KEY_FILE ?= $(HOME)/.config/sops/age/keys.txt
 
 .PHONY: help tools build-dirs secrets-init secrets-edit secrets-rotate schematic \
 	tf-init tf-plan tf-apply tf-destroy talos-config talos-apply talos-bootstrap \
-	kubeconfig flux-bootstrap flux-reconcile garage-init garage-key smoke-test check clean
+	kubeconfig workers-label flux-bootstrap flux-reconcile garage-init garage-key \
+	smoke-test check clean
 
 help:
 	@printf '%s\n' \
@@ -35,6 +36,7 @@ help:
 	  '  make talos-apply                  apply configs, install Talos, wait for static addresses' \
 	  '  make talos-bootstrap              bootstrap etcd and fetch talosconfig/kubeconfig' \
 	  '  make kubeconfig                   refresh build/kubeconfig' \
+	  '  make workers-label                apply node-role.kubernetes.io/worker (cluster admin)' \
 	  '' \
 	  'GitOps:' \
 	  '  make flux-bootstrap               install Flux and the SOPS age secret (needs GITHUB_* env)' \
@@ -92,6 +94,9 @@ talos-bootstrap: tools
 
 kubeconfig: tools
 	@scripts/kubeconfig.sh
+
+workers-label: tools
+	@scripts/label-workers.sh
 
 flux-bootstrap: tools
 	@scripts/flux-bootstrap.sh

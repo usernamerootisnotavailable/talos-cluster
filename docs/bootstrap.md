@@ -112,17 +112,25 @@ make talos-bootstrap
 
 `talos-apply` applies each config to its maintenance address and waits for the
 node on its static address. `talos-bootstrap` bootstraps etcd on the first
-control plane, waits for health, and fetches `build/kubeconfig`.
+control plane, waits for health, and fetches `build/kubeconfig`. It then labels
+the workers with `node-role.kubernetes.io/worker` using the admin kubeconfig.
 
 Verify:
 
 ```bash
 export KUBECONFIG=$PWD/build/kubeconfig
 kubectl get nodes -o wide
+kubectl get nodes -l node-role.kubernetes.io/worker
+kubectl get nodes -l node-role.kubernetes.io/control-plane
 ```
 
-All six nodes should be `Ready`. If workers stay `NotReady` for more than a
-minute, check that Flannel pods are running in `kube-system`.
+All six nodes should be `Ready`, with three addresses in each role label query.
+If workers stay `NotReady` for more than a minute, check that Flannel pods are
+running in `kube-system`. If the worker label query is empty, run:
+
+```bash
+make workers-label
+```
 
 ## 7. Push the repository
 

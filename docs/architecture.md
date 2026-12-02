@@ -61,6 +61,30 @@ container drops all capabilities and keeps a read-only root filesystem. The
 alternative would be a privileged preparation DaemonSet or a local-path
 provisioner, both of which add more moving parts for the same result.
 
+## Node labels and pod admission
+
+Workers need a worker role label because the MetalLB speaker, Longhorn components
+and Garage all select it. Talos does not add a role label to workers, and the
+kubelet identity cannot add one: Kubernetes NodeRestriction rejects
+`node-role.kubernetes.io/*` labels when a node applies them. `scripts/label-workers.sh`
+applies the label with the admin kubeconfig. `make talos-bootstrap` calls it
+after fetching the kubeconfig, and `make talos-apply` calls it for workers added
+later. Talos only removes labels it owns, so this label survives reconciliation.
+Control planes receive their role label through Talos's control-plane client.
+
+Talos sets Pod Security Admission to enforce `baseline` by default, with
+`warn: restricted`, and exempts only `kube-system`. Three namespaces need the
+privileged label:
+
+- `longhorn-system` for Longhorn's privileged components.
+- `metallb-system` because the speaker uses host networking and adds `NET_RAW`.
+- `garage` because it mounts its data disk with hostPath.
+
+`elasticsearch` stays at `baseline`. ECK's prepare-fs and keystore init
+containers do not require privileged admission, and the Elasticsearch resource
+disables mmap. If mmap is re-enabled with a privileged sysctl init container,
+the namespace must be changed to privileged.
+
 ## GitOps layout
 
 Flux is installed with `flux bootstrap github`. It reconciles four

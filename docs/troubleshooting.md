@@ -139,8 +139,9 @@ kubectl -n metallb-system logs ds/metallb-speaker
 ```
 
 The pool must contain the `ingress_vip` and the speaker must run on a worker. If
-the speaker runs on a control plane only, the worker patch is not applied or the
-DaemonSet node selector is wrong.
+the speaker is Pending, check the worker role label with
+`kubectl get nodes -l node-role.kubernetes.io/worker` and run
+`make workers-label` if it is missing.
 
 ### `curl` gets connection refused on the VIP
 
@@ -173,18 +174,55 @@ Traefik's default TLS store points at `cluster-wildcard-tls`. If a router
 specifies its own `tls.secretName`, that certificate wins. Check the
 IngressRoute. For per-host certificates, ensure the Certificate object is Ready.
 
-## Longhorn
+## Scheduling and admission
+
+### MetalLB, Longhorn or Garage pods stay Pending
+
+These workloads select `node-role.kubernetes.io/worker`. Talos cannot set role
+labels with the kubelet identity, so the label is applied by
+`make workers-label` (and automatically by `talos-bootstrap` and
+`talos-apply`).
+
+```bash
+kubectl get nodes -l node-role.kubernetes.io/worker
+kubectl -n metallb-system get pods -o wide
+kubectl -n longhorn-system get pods -o wide
+kubectl -n garage get pods -o wide
+```
+
+If the first command prints no workers, run:
+
+```bash
+make workers-label
+```
+
+Do not add the role label through `KubeNodeConfig`. NodeRestriction rejects
+`node-role.kubernetes.io/*` labels when the node applies them.
 
 ### Pods are rejected by Pod Security Admission
 
 ```bash
-kubectl -n longhorn-system get events
+kubectl get namespace <name> --show-labels
+kubectl -n <name> get events
 ```
 
-The namespace must be labelled
-`pod-security.kubernetes.io/enforce: privileged`. The namespace manifest in
-`infrastructure/controllers/namespaces.yaml` does this. If the namespace was
-created manually, label it.
+Talos enforces the `baseline` profile by default. Three namespaces must enforce
+`privileged`:
+
+- `longhorn-system` for Longhorn's privileged components.
+- `metallb-system` because the speaker uses host networking and adds `NET_RAW`.
+- `garage` because it mounts its data disk with hostPath.
+
+`elasticsearch` must enforce `baseline`. ECK's prepare-fs and keystore init
+containers do not need privileged admission, and the Elasticsearch resource
+disables mmap. If you enable mmap with a privileged sysctl init container,
+switch the namespace to privileged.
+
+The namespace manifests in `infrastructure/controllers/namespaces.yaml` set
+these labels. If a namespace was created manually, label it or delete it and let
+Flux recreate it.
+
+## Longhorn
 
 ### Longhorn hangs on `iscsid` or cannot attach volumes
 
@@ -263,8 +301,10 @@ kubectl -n elasticsearch logs elasticsearch-es-default-0 -c elasticsearch
 
 Check the heap against the container limit. `ES_JAVA_OPTS` is set to
 `-Xms${elasticsearch_heap} -Xmx${elasticsearch_heap}`, and the container limit is
-2 GiB by default. A heap larger than the limit will be killed. Also check that
-the namespace allows privileged pods, which ECK needs for its init container.
+2 GiB by default. A heap larger than the limit will be killed. The
+`elasticsearch` namespace is intentionally at `baseline`; ECK's init containers
+do not require privileged admission. If you add a privileged sysctl init
+container to enable mmap, change the namespace to privileged.
 
 ### Elasticsearch snapshot repository verification fails
 

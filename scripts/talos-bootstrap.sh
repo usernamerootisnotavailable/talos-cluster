@@ -44,3 +44,7 @@ done
 
 echo "==> cluster is healthy; fetching kubeconfig"
 "$repo_root/scripts/kubeconfig.sh"
+
+export KUBECONFIG="$repo_root/$build/kubeconfig"
+echo "==> applying the worker role label with the admin kubeconfig"
+"$repo_root/scripts/label-workers.sh"
