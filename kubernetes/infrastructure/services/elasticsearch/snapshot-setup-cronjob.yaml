@@ -14,9 +14,20 @@ spec:
       template:
         spec:
           restartPolicy: Never
+          volumes:
+            - name: elasticsearch-ca
+              secret:
+                secretName: elasticsearch-es-http-certs-public
+                items:
+                  - key: ca.crt
+                    path: ca.crt
           containers:
             - name: setup
               image: curlimages/curl:8.12.1
+              volumeMounts:
+                - name: elasticsearch-ca
+                  mountPath: /etc/elasticsearch-ca
+                  readOnly: true
               env:
                 - name: ES_PASSWORD
                   valueFrom:
@@ -38,13 +49,14 @@ spec:
                 - -c
                 - |
                   set -eu
+                  CA=/etc/elasticsearch-ca/ca.crt
                   ES="https://elasticsearch-es-http.elasticsearch.svc:9200"
                   AUTH="elastic:$ES_PASSWORD"
                   REPO=$(printf '{"type":"s3","settings":{"bucket":"%s","endpoint":"%s","base_path":"snapshots","path_style_access":true,"region":"%s"}}' "$BUCKET" "$ENDPOINT" "$REGION")
                   echo "registering snapshot repository"
-                  curl -fsSk -u "$AUTH" -X PUT "$ES/_snapshot/garage" -H 'Content-Type: application/json' -d "$REPO"
+                  curl -fsS --cacert "$CA" -u "$AUTH" -X PUT "$ES/_snapshot/garage" -H 'Content-Type: application/json' -d "$REPO"
                   echo "verifying snapshot repository"
-                  curl -fsSk -u "$AUTH" -X POST "$ES/_snapshot/garage/_verify"
+                  curl -fsS --cacert "$CA" -u "$AUTH" -X POST "$ES/_snapshot/garage/_verify"
                   SLM=$(printf '{"schedule":"%s","name":"<garage-{now/d}>","repository":"garage","config":{"indices":"*","include_global_state":false},"retention":{"expire_after":"%s","min_count":3,"max_count":10}}' "$SLM_SCHEDULE" "$RETENTION")
                   echo "creating snapshot lifecycle policy"
-                  curl -fsSk -u "$AUTH" -X PUT "$ES/_slm/policy/garage-daily" -H 'Content-Type: application/json' -d "$SLM"
+                  curl -fsS --cacert "$CA" -u "$AUTH" -X PUT "$ES/_slm/policy/garage-daily" -H 'Content-Type: application/json' -d "$SLM"

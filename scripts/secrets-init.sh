@@ -9,6 +9,16 @@ cd "$repo_root"
 key_file=${SOPS_AGE_KEY_FILE:-"$HOME/.config/sops/age/keys.txt"}
 force=${FORCE:-0}
 
+# The Talos secrets bundle is written to a private temp directory outside the
+# repository and removed on every exit path, including interrupts.
+plain_dir=""
+cleanup() {
+  if [[ -n "$plain_dir" ]]; then
+    rm -rf "$plain_dir"
+  fi
+}
+trap cleanup EXIT
+
 mkdir -p "$(dirname "$key_file")"
 chmod 700 "$(dirname "$key_file")" 2>/dev/null || true
 
@@ -66,12 +76,13 @@ while IFS= read -r -d '' src; do
 done < <(find config kubernetes -type f -name '*.example.yaml' -print0)
 
 if [[ ! -f talos/secrets.sops.yaml || "$force" = "1" ]]; then
-  plain="talos/.secrets.plain.yaml"
-  rm -f "$plain" talos/secrets.sops.yaml
+  plain_dir=$(mktemp -d "${TMPDIR:-/tmp}/talos-secrets.XXXXXX")
+  plain="$plain_dir/secrets.yaml"
+  rm -f talos/secrets.sops.yaml
   echo "==> generating Talos secrets bundle"
   talosctl gen secrets -o "$plain"
+  chmod 600 "$plain"
   cp "$plain" talos/secrets.sops.yaml
-  rm -f "$plain"
   if ! sops --encrypt --in-place talos/secrets.sops.yaml; then
     rm -f talos/secrets.sops.yaml
     echo "ERROR: failed to encrypt the Talos secrets bundle" >&2

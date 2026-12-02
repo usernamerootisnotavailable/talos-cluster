@@ -12,7 +12,7 @@
 # Decrypted or local secret material
 *.agekey
 *.age.key
-/talos/secrets.plain.yaml
+talos/*.plain.yaml
 *.decrypted.*
 
 # Local cluster access
