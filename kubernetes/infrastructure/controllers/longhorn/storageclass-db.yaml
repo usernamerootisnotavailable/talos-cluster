@@ -1,0 +1,18 @@
+# Database volumes are replicated by PostgreSQL, MariaDB, Elasticsearch and
+# Valkey themselves, so Longhorn keeps only one copy. This keeps the storage
+# budget inside the 100 GiB worker disks. App volumes use the default
+# "longhorn" class with three replicas.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: ${storage_class_db}
+provisioner: driver.longhorn.io
+allowVolumeExpansion: true
+reclaimPolicy: Delete
+volumeBindingMode: Immediate
+parameters:
+  numberOfReplicas: "1"
+  staleReplicaTimeout: "30"
+  fromBackup: ""
+  fsType: "ext4"
+  dataLocality: "disabled"

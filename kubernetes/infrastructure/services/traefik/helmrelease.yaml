@@ -38,7 +38,8 @@ spec:
               permanent: true
     tlsStore:
       default:
-        certificate: cluster-wildcard-tls
+        defaultCertificate:
+          secretName: cluster-wildcard-tls
     api:
       dashboard: false
     resources:

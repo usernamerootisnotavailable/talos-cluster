@@ -48,7 +48,7 @@ operator documentation.
 | `scripts/` | Bootstrap and validation entrypoints |
 | `scripts/label-workers.sh` | Applies the worker role label with the admin kubeconfig |
 | `kubernetes/clusters/main/` | Flux entrypoint, Kustomization objects, settings Secret |
-| `kubernetes/infrastructure/controllers/` | Namespaces, HelmRepositories, MetalLB, cert-manager, Longhorn, CNPG, Barman plugin, MariaDB operator, ECK |
+| `kubernetes/infrastructure/controllers/` | Namespaces, HelmRepositories, MetalLB, cert-manager, Longhorn, CNPG, Barman plugin, MariaDB operator, ECK, metrics-server |
 | `kubernetes/infrastructure/services/` | Pool, ClusterIssuer, wildcard Certificate, Traefik, Garage, databases, backup schedules |
 | `kubernetes/apps/` | Demo application |
 | `docs/` | Human documentation |
@@ -61,12 +61,19 @@ operator documentation.
   `KubeFlannelCNIConfig`, `Layer2VIPConfig`, `HostnameConfig`,
   `ResolverConfig`. `talosctl gen config` emits most of them; patches add the
   rest.
-- Worker disks are `scsi1`/`scsi2` and appear as `/dev/sdb`/`/dev/sdc`.
-  `UserVolumeConfig` mounts them at `/var/mnt/longhorn` and `/var/mnt/garage`.
+- Worker disks are `scsi1`/`scsi2` with the Proxmox serials `talos-longhorn`
+  and `talos-garage`. `UserVolumeConfig` matches those serials through the
+  `/dev/disk/by-id` symlink and mounts the volumes at `/var/mnt/longhorn` and
+  `/var/mnt/garage`.
 - `machine.kubelet.extraMounts` is still used for the two host paths. It is
   deprecated but accepted by Talos 1.14.
 - Longhorn runs only on workers, uses `defaultDataPath=/var/mnt/longhorn`, and
-  needs the `longhorn-system` namespace to allow privileged pods.
+  needs the `longhorn-system` namespace to allow privileged pods. The default
+  `longhorn` class has three replicas for app volumes; `longhorn-db` has one
+  replica for database PVCs because the database operators replicate the data.
+- metrics-server runs in `kube-system` with `--kubelet-insecure-tls` (Talos
+  kubelet serving certificates are not trusted by metrics-server) and backs
+  `kubectl top`.
 - Garage runs as a DaemonSet with hostPath data and UID 0 because the chart
   cannot chown root-owned host directories. Node identity lives in
   `/var/mnt/garage/meta`.
@@ -104,6 +111,8 @@ make flux-reconcile
 make garage-init
 make smoke-test
 make check                  # static checks, no cluster needed
+make check-manifests        # Kustomize builds with stub secrets
+make check-talos            # offline Talos config render
 make kubeconfig
 ```
 
@@ -111,17 +120,13 @@ make kubeconfig
 
 1. `tofu -chdir=terraform fmt -check -recursive` and `tofu validate`.
 2. `bash -n scripts/*.sh`.
-3. `kubectl kustomize` for `kubernetes/infrastructure/controllers`,
-   `kubernetes/infrastructure/services`, `kubernetes/apps`, and
-   `kubernetes/clusters/main/settings`.
-4. `make check` when an age key is available. It checks placeholders against the
-   settings Secret.
-5. For Talos patch changes, run an offline render: create a temporary secrets
-   bundle (`talosctl gen secrets`), create fixture `build/talos/cluster.env` and
-   `build/talos/inventory/<node>.env` files, then run
-   `scripts/talos-config.sh <temp-secrets>`. Check the generated config
-   contains the expected documents and `talosctl` exits 0.
-6. For SOPS or lifecycle changes, test in a copy of the repository with a
+3. `make check` — runs the manifest build with stubbed secrets and the offline
+   Talos render. It does not need an age key; placeholders are checked against
+   `settings.example.yaml` when no encrypted settings file is available.
+4. `scripts/check-manifests.sh` builds `clusters/main`, `clusters/main/settings`,
+   `controllers`, `services`, and `apps`; `scripts/check-talos.sh` renders a
+   control-plane and worker config.
+5. For SOPS or lifecycle changes, test in a copy of the repository with a
    throwaway `HOME` and `SOPS_AGE_KEY_FILE`. Never leave the working tree
    encrypted to a test key.
 
@@ -133,8 +138,8 @@ static validation.
 
 - MariaDB asynchronous replication is labelled alpha by the operator.
 - Garage metadata has no off-site copy; the restic export is not implemented.
-- No monitoring or alerting. Longhorn and database health is checked by
-  `make smoke-test`.
+- No monitoring or alerting. metrics-server is installed for `kubectl top`;
+  Longhorn and database health is checked by `make smoke-test`.
 - Elasticsearch is ECK/Elastic License 2.0; `StackConfigPolicy` is Enterprise, so
   snapshot policy uses a CronJob.
 - Longhorn backup target is configured but no recurring job is created.

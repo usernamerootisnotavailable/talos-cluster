@@ -20,7 +20,7 @@ if [[ ! -f "$secrets_input" ]]; then
   chmod 600 "$secrets_file"
 fi
 
-build=build
+build=${BUILD_DIR:-build}
 inventory_dir=${INVENTORY_DIR:-$build/talos/inventory}
 cluster_env=${CLUSTER_ENV:-$build/talos/cluster.env}
 patches_dir=$build/patches
@@ -40,7 +40,7 @@ render() {
   local src=$1 dst=$2 content var
   content=$(<"$src")
   for var in DNS_DOMAIN POD_CIDR SERVICE_CIDR NAMESERVERS_YAML API_VIP INTERFACE \
-    NODE_NAME NODE_IP PREFIX_LENGTH GATEWAY LONGHORN_DISK GARAGE_DISK; do
+    NODE_NAME NODE_IP PREFIX_LENGTH GATEWAY LONGHORN_SERIAL GARAGE_SERIAL; do
     content=${content//\$\{$var\}/${!var-}}
   done
   printf '%s\n' "$content" >"$dst"
@@ -60,6 +60,7 @@ for ns in $NAMESERVERS; do
   nameservers_yaml+="  - address: $ns"$'\n'
 done
 nameservers_yaml=${nameservers_yaml%$'\n'}
+# shellcheck disable=SC2034  # referenced indirectly by render()
 NAMESERVERS_YAML=$nameservers_yaml
 
 # talosconfig for authenticated access after the machines are installed.
@@ -103,6 +104,7 @@ for node_env in "$inventory_dir"/*.env; do
     [[ -n "$interface" ]] || die "could not discover the interface on $NODE_NAME. Set talos.interface in config/infrastructure.sops.yaml (for example eth0) and re-run 'make talos-config'."
   fi
   echo "==> $NODE_NAME uses interface $interface"
+  # shellcheck disable=SC2034  # referenced indirectly by render()
   INTERFACE=$interface
 
   render talos/patches/common.yaml.tmpl "$out_dir/common.yaml"

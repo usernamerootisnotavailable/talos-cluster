@@ -11,7 +11,7 @@ re-encrypts it on save.
 
 | File | Owns |
 | --- | --- |
-| `config/infrastructure.sops.yaml` | Proxmox endpoint and token, VM topology, addresses, Talos and Kubernetes versions, disk device names |
+| `config/infrastructure.sops.yaml` | Proxmox endpoint and token, VM topology, addresses, Talos and Kubernetes versions, disk serials |
 | `kubernetes/clusters/main/settings/settings.sops.yaml` | GitOps settings: domain, ingress VIP, storage sizes, replicas, images, bucket names, schedules |
 | `kubernetes/infrastructure/controllers/cert-manager/cloudflare-api-token.sops.yaml` | Cloudflare API token |
 | `kubernetes/infrastructure/controllers/longhorn/longhorn-backup-credentials.sops.yaml` | Longhorn S3 credentials for Garage |
@@ -65,14 +65,21 @@ SOPS decryption.
 | `prefix_length` | `24` | Network prefix for node addresses |
 | `nameservers` | `[10.10.0.1, 1.1.1.1]` | Resolvers pushed into the machine config and CoreDNS |
 | `install_disk` | `/dev/sda` | Talos installation disk |
-| `longhorn_disk` | `/dev/sdb` | Worker disk for the Longhorn user volume |
-| `garage_disk` | `/dev/sdc` | Worker disk for the Garage user volume |
+| `longhorn_serial` | `talos-longhorn` | Proxmox serial of the worker disk for the Longhorn user volume |
+| `garage_serial` | `talos-garage` | Proxmox serial of the worker disk for the Garage user volume |
 | `interface` | `""` | Management interface name. Empty means discover it through the maintenance API |
 
-Disk device names depend on the order of the SCSI devices in the Terraform
-definition. The worker disks are `scsi1` and `scsi2`, which appear as `/dev/sdb`
-and `/dev/sdc` inside Talos. `docs/troubleshooting.md` explains how to verify
-them.
+Terraform sets the two serials on the worker data disks (`scsi1` and `scsi2`).
+Talos selects each user volume by matching the serial against the disk's
+`/dev/disk/by-id` symlink, so the SCSI order does not matter. Use 1-20
+characters from letters, digits, `.`, `_` or `-`, and make the two values
+differ.
+
+Changing a serial later needs `make tf-apply`, a worker reboot, then
+`make talos-config` and applying the regenerated machine configs. An encrypted
+file that still has `longhorn_disk` and `garage_disk` must replace them with the
+two serial keys; the old keys are no longer read. `docs/troubleshooting.md`
+shows how to check the symlinks.
 
 ### `vm_defaults`
 
@@ -117,30 +124,31 @@ value is quoted.
 | `acme_email` | `admin@example.com` | Let's Encrypt account |
 | `acme_server` | Let's Encrypt production URL | ClusterIssuer |
 | `ingress_vip` | `10.10.0.50` | MetalLB pool and Traefik annotation |
-| `storage_class` | `longhorn` | All PVCs |
+| `storage_class` | `longhorn` | App PVCs; default Longhorn class with three replicas |
+| `storage_class_db` | `longhorn-db` | Database PVCs; one Longhorn replica because the databases replicate |
 | `s3_endpoint` | `http://garage.garage.svc.cluster.local:3900` | Backup clients |
 | `s3_endpoint_hostport` | `garage.garage.svc.cluster.local:3900` | MariaDB physical backup |
 | `s3_region` | `garage` | All S3 clients |
 | `garage_s3_root_domain` | `.s3.garage.internal` | Garage S3 virtual-host mode |
 | `garage_capacity` | `450G` | Garage layout assignment |
-| `longhorn_replicas` | `3` | Longhorn default StorageClass |
+| `longhorn_replicas` | `3` | Longhorn default app StorageClass |
 | `longhorn_bucket` | `longhorn-backups` | Longhorn backup target |
 | `traefik_replicas` | `2` | Traefik Deployment |
 | `postgres_image` | `ghcr.io/cloudnative-pg/postgresql:18.7` | CNPG Cluster |
 | `postgres_instances` | `3` | CNPG Cluster |
-| `postgres_storage` | `50Gi` | CNPG Cluster |
+| `postgres_storage` | `20Gi` | CNPG Cluster, `longhorn-db` |
 | `postgres_bucket` | `postgres-backups` | ObjectStore |
 | `postgres_backup_schedule` | `0 0 3 * * *` | ScheduledBackup, six fields |
 | `postgres_backup_retention` | `30d` | ObjectStore retention |
 | `mariadb_image` | `mariadb:12.3` | MariaDB CR |
 | `mariadb_replicas` | `3` | MariaDB CR |
-| `mariadb_storage` | `50Gi` | MariaDB PVCs |
+| `mariadb_storage` | `20Gi` | MariaDB PVCs, `longhorn-db` |
 | `mariadb_bucket` | `mariadb-backups` | PhysicalBackup |
 | `mariadb_backup_schedule` | `0 3 * * *` | PhysicalBackup, five fields |
 | `mariadb_backup_retention` | `720h` | PhysicalBackup maximum retention |
 | `elasticsearch_image` | `9.4.10` | ECK Elasticsearch |
 | `elasticsearch_instances` | `3` | ECK node count |
-| `elasticsearch_storage` | `50Gi` | ECK PVCs |
+| `elasticsearch_storage` | `20Gi` | ECK PVCs, `longhorn-db` |
 | `elasticsearch_heap` | `1g` | JVM heap for each node |
 | `elasticsearch_bucket` | `elasticsearch-snapshots` | Snapshot repository |
 | `elasticsearch_backup_schedule` | `0 30 3 * * ?` | SLM policy, six fields |
@@ -149,14 +157,31 @@ value is quoted.
 | `valkey_replicas` | `3` | Valkey replicas including primary |
 | `valkey_sentinel_replicas` | `3` | Sentinel count |
 | `valkey_haproxy_replicas` | `2` | HAProxy write endpoint |
-| `valkey_storage` | `10Gi` | Valkey PVCs |
+| `valkey_storage` | `5Gi` | Valkey PVCs, `longhorn-db` |
 | `valkey_bucket` | `valkey-backups` | RDB backup bucket |
 | `valkey_backup_schedule` | `15 3 * * *` | CronJob schedule, five fields |
 | `valkey_backup_retention` | `30d` | rclone `--min-age` value |
 | `demo_host` | `demo` | Demo IngressRoute host prefix |
 
 `make check` fails when a `${placeholder}` in a Kubernetes manifest has no
-matching key in the decrypted settings Secret.
+matching key in the settings Secret. Without a decryptable encrypted file it
+uses `settings.example.yaml`, so the check also works in CI.
+
+### Storage budget
+
+Database volumes are 3x20 GiB PostgreSQL + 3x20 GiB MariaDB + 3x20 GiB
+Elasticsearch + 3x5 GiB Valkey = **195 GiB logical**. They use the
+`longhorn-db` StorageClass with one replica, so they need 195 GiB of raw disk:
+about 65 GiB per worker on the 100 GiB Longhorn disks. The data services
+replicate or shard their data across instances, so Longhorn does not need to add
+two more storage copies.
+
+App PVCs use `storage_class` (`longhorn`) with `longhorn_replicas: 3`. When you
+add an app volume, keep the total of all Longhorn volume sizes below the
+per-worker disk size; with three workers and three replicas, every worker stores
+a replica of every volume. Changing `storage_class_db` or `storage_class` after
+PVCs exist does not move the existing volumes; recreate the PVC to use a
+different class.
 
 ## Credential files
 
@@ -185,7 +210,7 @@ paste the values into the matching encrypted Secret.
 | Flux | Installed by the `flux` CLI named in `docs/prerequisites.md` |
 | Helm charts | `version:` in each HelmRelease |
 | Container images | HelmRelease values or the GitOps settings Secret |
-| Longhorn, ECK, CNPG, MariaDB operator | HelmRelease `version:` fields |
+| Longhorn, ECK, CNPG, MariaDB operator, metrics-server | HelmRelease `version:` fields |
 
 After changing a chart version, run `make flux-reconcile` and watch the
 HelmRelease. CRD upgrades are handled by `upgrade.crds: CreateReplace` where the

@@ -78,3 +78,12 @@ metadata:
 spec:
   interval: 1h
   url: https://valkey.io/valkey-helm/
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata:
+  name: metrics-server
+  namespace: flux-system
+spec:
+  interval: 1h
+  url: https://kubernetes-sigs.github.io/metrics-server/

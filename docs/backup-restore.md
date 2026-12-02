@@ -10,6 +10,11 @@
 | Valkey | RDB dump and rclone upload | `valkey-backups` (prefix `rdb`) | `valkey_backup_schedule` | `valkey_backup_retention` |
 | Longhorn | Volume backups to the default backup target | `longhorn-backups` | no recurring job by default | configured on the job |
 
+Database PVCs use the one-replica `longhorn-db` class. A node loss takes that
+database instance's volume with it; the remaining instances keep quorum and the
+operator rebuilds the lost instance. The native service backups below are the
+recovery path. Longhorn volume backups are optional for database PVCs.
+
 The schedules use the syntax of their own system:
 
 - CNPG `ScheduledBackup`: six fields, seconds first.
@@ -112,8 +117,8 @@ spec:
   instances: 3
   imageName: ghcr.io/cloudnative-pg/postgresql:18.7
   storage:
-    storageClass: longhorn
-    size: 50Gi
+    storageClass: longhorn-db
+    size: 20Gi
   bootstrap:
     recovery:
       source: garage
@@ -157,8 +162,8 @@ spec:
     name: mariadb-root
     key: password
   storage:
-    storageClassName: longhorn
-    size: 50Gi
+    storageClassName: longhorn-db
+    size: 20Gi
   bootstrapFrom:
     backupContentType: Physical
     s3:

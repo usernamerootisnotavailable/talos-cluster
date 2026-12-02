@@ -18,6 +18,7 @@ tree contains structure, examples and documentation only.
 | Ingress | MetalLB, Traefik | 0.16.2, chart 43.0.0 |
 | Certificates | cert-manager, Let's Encrypt via Cloudflare DNS-01 | chart v1.21.3 |
 | Storage | Longhorn | 1.13.0 |
+| Observability | metrics-server | chart 3.14.0, 0.9.0 |
 | Object storage | Garage | 2.6.0, chart 0.10.7 |
 | PostgreSQL | CloudNativePG, Barman Cloud plugin | 1.30.2, chart 0.29.2, 0.9.0 |
 | MariaDB | mariadb-operator | 26.10.2 |
@@ -29,7 +30,11 @@ Cluster shape:
 - 3 control planes: 4 vCPU, 4 GiB RAM, 40 GB OS disk.
 - 3 workers: 6 vCPU, 24 GiB RAM, 40 GB OS disk, 100 GB Longhorn disk, 500 GB Garage disk.
 - One MetalLB VIP serves Traefik. A separate Talos virtual IP serves the Kubernetes API.
-- Longhorn stores database and application PVCs with three replicas.
+- Database PVCs use the one-replica `longhorn-db` class because PostgreSQL,
+  MariaDB, Elasticsearch and Valkey already replicate their data. App PVCs use
+  the default `longhorn` class with three replicas.
+- The database storage budget is 195 GiB logical, about 65 GiB per worker on the
+  100 GB Longhorn disks.
 - Garage runs one pod per worker on the dedicated disk and stores backups from
   PostgreSQL, MariaDB, Elasticsearch, Valkey and Longhorn in separate buckets.
 
@@ -74,8 +79,10 @@ The detailed sequence, with expected output and failure handling, is in
 - Flux decrypts in-cluster Secrets with the `sops-age` Secret created by
   `scripts/flux-bootstrap.sh`.
 - The Proxmox API token and the Cloudflare API token are encrypted in the same
-  way. The GitHub token used for `flux bootstrap` is read from the environment
-  and never stored.
+  way. The GitHub token used for `flux bootstrap --token-auth` is read from the
+  environment, is not committed to Git, and is stored in the cluster as the
+  `flux-system` Git credentials Secret. Rotate it like any other cluster
+  credential; a read-only token is enough after bootstrap.
 - Terraform state stays local and git-ignored. It does not contain the Proxmox
   token or the Talos secrets bundle.
 - The Talos secrets bundle is committed as `talos/secrets.sops.yaml`. Keep a
@@ -102,14 +109,23 @@ AI agents should start with [ai/AGENTS.md](ai/AGENTS.md). That directory is
 intentionally separate from the human documentation and is not audited with the
 writing guidelines used for `docs/`.
 
+## CI
+
+GitHub Actions runs the static checks on every pull request and push to `main`:
+ShellCheck, `tofu fmt/init/validate`, Kustomization builds with stub secrets,
+and an offline `talosctl` render of the control-plane and worker configs. It
+does not deploy or need cluster credentials. Run the same checks locally with
+`make check`.
+
 ## Scope
 
 Included: the six VMs, Talos bootstrap, Flux, ingress with automatic
-certificates, Longhorn, Garage, four managed data services, backup schedules and
-operator documentation.
+certificates, Longhorn, Garage, metrics-server, four managed data services,
+backup schedules and operator documentation.
 
 Not included: monitoring and alerting, automated DNS records, CIS hardening,
-and the restic export of Garage buckets to off-site drives. The off-site design
-is described in [docs/backup-restore.md](docs/backup-restore.md).
+and the restic export of Garage buckets to off-site drives. metrics-server is
+installed for `kubectl top`, but there are no alerts. The off-site design is
+described in [docs/backup-restore.md](docs/backup-restore.md).
 
 There is no license file yet.

@@ -14,6 +14,7 @@ kubectl -n postgres get cluster postgres -o wide
 kubectl -n mariadb get mariadb
 kubectl -n elasticsearch get elasticsearch
 kubectl -n valkey get statefulset,deploy
+kubectl top nodes
 ```
 
 `make smoke-test` runs the routine health checks in one command.
@@ -186,7 +187,16 @@ returns.
 
 ## Storage
 
-Longhorn uses the full 100 GB disk on each worker. To grow it:
+Longhorn uses the full 100 GB disk on each worker. Database PVCs use the
+one-replica `longhorn-db` class and app PVCs use the three-replica `longhorn`
+class. Check the class and replica count when a volume is created:
+
+```bash
+kubectl get storageclass longhorn longhorn-db
+kubectl -n <namespace> get pvc
+```
+
+To grow the Longhorn disk:
 
 1. Increase `worker.longhorn_disk_gb` or the per-node override.
 2. Run `make tf-apply` to grow the Proxmox disk.
@@ -201,6 +211,42 @@ shrinking is not supported.
 Garage capacity is set in the layout, not on the disk. `garage_capacity` in the
 settings Secret controls what the layout advertises. Leave headroom below the
 physical size.
+
+## Moving OpenTofu state to Garage (optional)
+
+Bootstrap uses local state because Garage does not exist yet. After the cluster
+is healthy you can move the state to a Garage bucket for convenience. This is
+optional; the current workflow accepts losing local state.
+
+1. Create a bucket and a dedicated key:
+
+   ```bash
+   kubectl -n garage exec -it <garage-pod> -- /garage -c /etc/garage.toml bucket create tofu-state
+   kubectl -n garage exec -it <garage-pod> -- /garage -c /etc/garage.toml key new --name tofu-state
+   kubectl -n garage exec -it <garage-pod> -- /garage -c /etc/garage.toml bucket allow \
+     --read --write --owner tofu-state --key <access-key>
+   ```
+
+2. Expose the S3 endpoint on the workstation:
+
+   ```bash
+   kubectl -n garage port-forward svc/garage 3900:3900
+   ```
+
+3. Copy `terraform/backend.s3.tf.example` to `terraform/backend.tf` and adjust
+   the endpoint if needed. `backend.tf` is git-ignored so it does not change CI.
+
+4. Export the key and migrate:
+
+   ```bash
+   export AWS_ACCESS_KEY_ID=<access-key>
+   export AWS_SECRET_ACCESS_KEY=<secret-key>
+   tofu -chdir=terraform init -migrate-state
+   ```
+
+Garage does not provide DynamoDB-style state locking. Run one OpenTofu command
+at a time, and keep a copy of the state if the bucket matters. Losing the state
+is acceptable for this cluster, but the state itself is not a backup of the VMs.
 
 ## Certificates
 

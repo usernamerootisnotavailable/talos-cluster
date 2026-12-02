@@ -10,65 +10,30 @@ tofu -chdir=terraform fmt -check -recursive
 tofu -chdir=terraform init -backend=false
 tofu -chdir=terraform validate
 for f in scripts/*.sh; do bash -n "$f"; done
-kubectl kustomize kubernetes/infrastructure/controllers >/dev/null
-kubectl kustomize kubernetes/infrastructure/services >/dev/null
-kubectl kustomize kubernetes/apps >/dev/null
+make check-manifests
+make check-talos
 ```
 
-If an age key is available:
-
-```bash
-make check
-```
+`make check` runs all of the above plus the placeholder check. It does not need
+an age key: when there is no decryptable `settings.sops.yaml`, it uses
+`settings.example.yaml`. CI runs the same checks with ShellCheck.
 
 ## Offline Talos render test
 
 ```bash
-tmp=$(mktemp -d)
-talosctl gen secrets -o "$tmp/secrets.yaml"
-mkdir -p build/talos/inventory
-cat > build/talos/cluster.env <<'EOF'
-CLUSTER_NAME=test
-CLUSTER_ENDPOINT=https://10.0.0.10:6443
-API_VIP=10.0.0.10
-DNS_DOMAIN=cluster.local
-POD_CIDR=10.244.0.0/16
-SERVICE_CIDR=10.96.0.0/12
-GATEWAY=10.0.0.1
-PREFIX_LENGTH=24
-NAMESERVERS='10.0.0.1 1.1.1.1'
-TALOS_VERSION=v1.14.7
-KUBERNETES_VERSION=1.37.1
-INSTALLER_IMAGE=factory.talos.dev/metal-installer/376567988ad370138ad8b2698212367b8edcb69b5fd68c80be1f2ec7d603b4ba:v1.14.7
-INSTALL_DISK=/dev/sda
-LONGHORN_DISK=/dev/sdb
-GARAGE_DISK=/dev/sdc
-CONTROLPLANE_COUNT=1
-WORKER_COUNT=1
-EOF
-cat > build/talos/inventory/cp-1.env <<'EOF'
-NODE_NAME=cp-1
-NODE_ROLE=controlplane
-NODE_IP=10.0.0.11
-NODE_DHCP_IP=192.0.2.11
-NODE_INTERFACE=eth0
-NODE_PROXMOX_NODE=pve
-EOF
-cat > build/talos/inventory/worker-1.env <<'EOF'
-NODE_NAME=worker-1
-NODE_ROLE=worker
-NODE_IP=10.0.0.21
-NODE_DHCP_IP=192.0.2.21
-NODE_INTERFACE=eth0
-NODE_PROXMOX_NODE=pve
-EOF
-scripts/talos-config.sh "$tmp/secrets.yaml"
-grep -q 'kind: UserVolumeConfig' build/talos/worker-1.yaml
-grep -q 'kind: Layer2VIPConfig' build/talos/cp-1.yaml
-rm -rf "$tmp"
+make check-talos
 ```
 
-Remove the fixture files afterwards or leave them in the git-ignored `build/`.
+`scripts/check-talos.sh` generates a throwaway secrets bundle, writes fixture
+inventory files under a temporary `BUILD_DIR`, renders a control-plane and a
+worker config, and asserts the expected documents. It does not touch the real
+`build/` directory and does not need an age key.
+
+`talosctl validate -c <generated-worker-config> -m metal` also compiles the disk
+selectors and reports a bad expression as `disk selector is invalid`. It is not a
+clean pass/fail gate: the generated config currently reports unrelated
+pre-existing findings (missing volume sizes, kubelet config set twice, a CNI
+document kind on workers). Use the render script as the CI gate.
 
 ## Add a Kubernetes Secret
 

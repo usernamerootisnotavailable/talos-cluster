@@ -40,7 +40,7 @@ spec:
           permissions: "~* &* +@all"
     persistence:
       enabled: true
-      storageClass: ${storage_class}
+      storageClass: ${storage_class_db}
       size: ${valkey_storage}
     resources:
       requests:

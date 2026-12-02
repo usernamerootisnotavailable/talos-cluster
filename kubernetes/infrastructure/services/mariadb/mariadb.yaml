@@ -11,7 +11,7 @@ spec:
     name: mariadb-root
     key: password
   storage:
-    storageClassName: ${storage_class}
+    storageClassName: ${storage_class_db}
     size: ${mariadb_storage}
   resources:
     requests:

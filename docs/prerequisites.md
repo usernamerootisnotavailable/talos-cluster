@@ -97,7 +97,9 @@ pool.
 
 - An empty public repository (or an existing one you are willing to overwrite).
 - A token with repository contents write access for `flux bootstrap github`.
-  The token is read from `GITHUB_TOKEN` and is never written to disk.
+  The token is read from `GITHUB_TOKEN`, is not committed to Git, and is stored
+  in the cluster as the `flux-system` Git credentials Secret. After bootstrap,
+  a read-only token is sufficient for Flux.
 - The repository must be pushed before Flux bootstrap, because Flux reads the
   cluster definition from the remote branch.
 
@@ -116,7 +118,7 @@ cannot read them, and `secrets-init` refuses to continue with one.
 
 | Item | Required |
 | --- | --- |
-| Proxmox CPU | 2 x 3 control planes + 3 x 6 workers = 30 vCPU allocated |
+| Proxmox CPU | 3 x 4 vCPU control planes + 3 x 6 vCPU workers = 30 vCPU allocated |
 | Proxmox memory | 3 x 4 GiB + 3 x 24 GiB = 84 GiB allocated |
 | Datastore space | 6 x 40 GB OS + 3 x 100 GB Longhorn + 3 x 500 GB Garage |
 | Network | 6 node addresses, 1 API VIP, 1 ingress VIP, DHCP for bootstrap |

@@ -3,7 +3,7 @@
 set -uo pipefail
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-cd "$repo_root"
+cd "$repo_root" || exit 1
 
 TF_BIN=${TF:-tofu}
 failures=0
@@ -111,10 +111,36 @@ else
   done
 fi
 
+echo "==> manifests with generated stubs"
+if scripts/check-manifests.sh; then
+  pass "manifest builds"
+else
+  fail "manifest builds"
+fi
+
+echo "==> Talos render"
+if scripts/check-talos.sh; then
+  pass "Talos render"
+else
+  fail "Talos render"
+fi
+
 echo "==> settings placeholders"
-settings=kubernetes/clusters/main/settings/settings.sops.yaml
-if [[ -f "$settings" ]] && sops -d "$settings" >"$tmp" 2>/dev/null; then
-  keys=$(awk '/^stringData:/{found=1;next} found && /^[^[:space:]]/{found=0} found' "$tmp" |
+settings_sops=kubernetes/clusters/main/settings/settings.sops.yaml
+settings_example=kubernetes/clusters/main/settings/settings.example.yaml
+settings_file=""
+settings_label=""
+if [[ -f "$settings_sops" ]] && command -v sops >/dev/null 2>&1 &&
+  sops -d "$settings_sops" >"$tmp" 2>/dev/null; then
+  settings_file=$tmp
+  settings_label=settings.sops.yaml
+elif [[ -f "$settings_example" ]]; then
+  settings_file=$settings_example
+  settings_label=settings.example.yaml
+fi
+
+if [[ -n "$settings_file" ]]; then
+  keys=$(awk '/^stringData:/{found=1;next} found && /^[^[:space:]]/{found=0} found' "$settings_file" |
     sed -n 's/^[[:space:]]*\([A-Za-z0-9_][A-Za-z0-9_]*\):.*/\1/p' | sort -u)
   vars=$(grep -rhoE '\$\{[A-Za-z0-9_]+\}' kubernetes \
     --include='*.yaml' --exclude='*.example.yaml' --exclude='*.sops.yaml' |
@@ -126,13 +152,13 @@ if [[ -f "$settings" ]] && sops -d "$settings" >"$tmp" 2>/dev/null; then
     fi
   done
   if [[ -z "$missing" ]]; then
-    pass "all \${placeholder} values exist in cluster-settings"
+    pass "all \${placeholder} values exist in $settings_label"
   else
     printf 'missing settings keys:%s\n' "$missing"
     fail "settings placeholders"
   fi
 else
-  skip "settings placeholder check (no decryptable settings.sops.yaml)"
+  skip "settings placeholder check (no example or decryptable settings file)"
 fi
 
 echo "==> SOPS recipient"

@@ -81,6 +81,29 @@ wildcard_certificate() {
   [[ "$status" == "True" ]]
 }
 
+traefik_default_tls() {
+  local secret
+  secret=$(kubectl -n traefik get tlsstore default \
+    -o jsonpath='{.spec.defaultCertificate.secretName}' 2>/dev/null || true)
+  [[ "$secret" == "cluster-wildcard-tls" ]]
+}
+
+metrics_api_ready() {
+  local available
+  available=$(kubectl get apiservice v1beta1.metrics.k8s.io \
+    -o jsonpath='{.status.conditions[?(@.type=="Available")].status}' 2>/dev/null || true)
+  [[ "$available" == "True" ]] && kubectl top nodes >/dev/null 2>&1
+}
+
+longhorn_db_class() {
+  local class replicas
+  class=$(setting storage_class_db 2>/dev/null || true)
+  [[ -n "$class" ]] || return 1
+  replicas=$(kubectl get storageclass "$class" \
+    -o jsonpath='{.parameters.numberOfReplicas}' 2>/dev/null || true)
+  [[ "$replicas" == "1" ]]
+}
+
 postgres_ready() {
   local status
   status=$(kubectl -n postgres get cluster postgres -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)
@@ -128,6 +151,9 @@ check "Longhorn registered $expected_workers nodes" longhorn_nodes_ready
 check "namespace admission labels are correct" admission_labels
 check "Traefik holds the ingress VIP" traefik_vip
 check "wildcard certificate Ready" wildcard_certificate
+check "Traefik default TLS store uses the wildcard certificate" traefik_default_tls
+check "database volumes use one Longhorn replica" longhorn_db_class
+check "metrics API available" metrics_api_ready
 check "PostgreSQL cluster Ready" postgres_ready
 check "MariaDB Ready" mariadb_ready
 check "Elasticsearch healthy" elasticsearch_healthy

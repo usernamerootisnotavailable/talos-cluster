@@ -1,0 +1,29 @@
+# Optional Garage S3 backend for Terraform/OpenTofu state.
+#
+# Bootstrap must use local state because Garage does not exist yet. After the
+# cluster is healthy, create the bucket and key, port-forward Garage on the
+# workstation, copy this file to backend.tf, export the key as
+# AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY, and run:
+#
+#   tofu -chdir=terraform init -migrate-state
+#
+# backend.tf is git-ignored so CI and other workstations keep using local state.
+# Garage has no DynamoDB-compatible lock; run one OpenTofu command at a time.
+
+terraform {
+  backend "s3" {
+    bucket = "tofu-state"
+    key    = "talos-cluster/terraform.tfstate"
+    region = "garage"
+
+    endpoints = {
+      s3 = "http://127.0.0.1:3900"
+    }
+
+    skip_credentials_validation = true
+    skip_region_validation      = true
+    skip_requesting_account_id  = true
+    skip_s3_checksum            = true
+    use_path_style              = true
+  }
+}

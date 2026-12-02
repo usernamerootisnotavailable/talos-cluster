@@ -1,0 +1,49 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup OpenTofu
+        uses: opentofu/setup-opentofu@v1
+        with:
+          tofu_version: 1.13.9
+
+      - name: Setup kubectl
+        uses: azure/setup-kubectl@v4
+        with:
+          version: v1.37.1
+
+      - name: Install talosctl
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/talosctl" \
+            "https://github.com/siderolabs/talos/releases/download/v1.14.7/talosctl-linux-amd64"
+          sudo install -m 0755 "$RUNNER_TEMP/talosctl" /usr/local/bin/talosctl
+
+      - name: Install ShellCheck
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y shellcheck
+
+      - name: ShellCheck
+        run: shellcheck -x --severity=warning scripts/*.sh
+
+      - name: Static validation
+        run: scripts/check.sh

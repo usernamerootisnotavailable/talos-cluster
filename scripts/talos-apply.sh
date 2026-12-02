@@ -22,8 +22,8 @@ node_answers() {
 }
 
 wait_for_node() {
-  local ip=$1 i
-  for i in $(seq 1 120); do
+  local ip=$1
+  for _ in $(seq 1 120); do
     if node_answers "$ip"; then
       return 0
     fi

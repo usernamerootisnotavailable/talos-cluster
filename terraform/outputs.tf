@@ -28,8 +28,8 @@ output "talos" {
     installer_image    = local.installer_image
     iso_url            = local.iso_url
     install_disk       = local.talos.install_disk
-    longhorn_disk      = local.talos.longhorn_disk
-    garage_disk        = local.talos.garage_disk
+    longhorn_serial    = local.talos.longhorn_serial
+    garage_serial      = local.talos.garage_serial
   }
 }
 

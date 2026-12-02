@@ -14,7 +14,7 @@ export SOPS_AGE_KEY_FILE ?= $(HOME)/.config/sops/age/keys.txt
 .PHONY: help tools build-dirs secrets-init secrets-edit secrets-rotate schematic \
 	tf-init tf-plan tf-apply tf-destroy talos-config talos-apply talos-bootstrap \
 	kubeconfig workers-label flux-bootstrap flux-reconcile garage-init garage-key \
-	smoke-test check clean
+	smoke-test check check-manifests check-talos clean
 
 help:
 	@printf '%s\n' \
@@ -45,6 +45,8 @@ help:
 	  '  make garage-key                   print a fresh Garage key pair as a secret snippet' \
 	  '  make smoke-test                   cluster health checks' \
 	  '  make check                        static validation (no cluster required)' \
+	  '  make check-manifests              build Kustomizations with stub secrets' \
+	  '  make check-talos                  render Talos configs offline' \
 	  '' \
 	  'Configuration:' \
 	  '  CONFIG=$(CONFIG)' \
@@ -115,6 +117,12 @@ smoke-test: tools
 
 check: tools
 	@scripts/check.sh
+
+check-manifests:
+	@scripts/check-manifests.sh
+
+check-talos:
+	@scripts/check-talos.sh
 
 clean:
 	rm -rf $(BUILD)

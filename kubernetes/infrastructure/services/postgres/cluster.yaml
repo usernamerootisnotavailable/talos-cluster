@@ -10,7 +10,7 @@ spec:
   superuserSecret:
     name: postgres-superuser
   storage:
-    storageClass: ${storage_class}
+    storageClass: ${storage_class_db}
     size: ${postgres_storage}
   resources:
     requests:

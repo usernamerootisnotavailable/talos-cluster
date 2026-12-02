@@ -17,7 +17,12 @@ stringData:
   acme_email: admin@example.com
   acme_server: https://acme-v02.api.letsencrypt.org/directory
   ingress_vip: 10.10.0.50
+  # App volumes use the default Longhorn class with three replicas.
   storage_class: longhorn
+  # Database volumes are already replicated by their operators, so they use a
+  # one-replica class. Budget: 3x20 + 3x20 + 3x20 + 3x5 = 195Gi logical, about
+  # 65Gi per worker on the 100Gi Longhorn disks.
+  storage_class_db: longhorn-db
   s3_endpoint: http://garage.garage.svc.cluster.local:3900
   s3_endpoint_hostport: garage.garage.svc.cluster.local:3900
   s3_region: garage
@@ -28,19 +33,19 @@ stringData:
   traefik_replicas: "2"
   postgres_image: ghcr.io/cloudnative-pg/postgresql:18.7
   postgres_instances: "3"
-  postgres_storage: 50Gi
+  postgres_storage: 20Gi
   postgres_bucket: postgres-backups
   postgres_backup_schedule: 0 0 3 * * *
   postgres_backup_retention: 30d
   mariadb_image: mariadb:12.3
   mariadb_replicas: "3"
-  mariadb_storage: 50Gi
+  mariadb_storage: 20Gi
   mariadb_bucket: mariadb-backups
   mariadb_backup_schedule: 0 3 * * *
   mariadb_backup_retention: 720h
   elasticsearch_image: 9.4.10
   elasticsearch_instances: "3"
-  elasticsearch_storage: 50Gi
+  elasticsearch_storage: 20Gi
   elasticsearch_heap: 1g
   elasticsearch_bucket: elasticsearch-snapshots
   elasticsearch_backup_schedule: 0 30 3 * * ?
@@ -49,7 +54,7 @@ stringData:
   valkey_replicas: "3"
   valkey_sentinel_replicas: "3"
   valkey_haproxy_replicas: "2"
-  valkey_storage: 10Gi
+  valkey_storage: 5Gi
   valkey_bucket: valkey-backups
   valkey_backup_schedule: 15 3 * * *
   valkey_backup_retention: 30d

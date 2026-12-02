@@ -1,12 +1,13 @@
 # Rendered for worker nodes. The two dedicated virtio-scsi data disks are
-# exposed as Talos user volumes and bind-mounted into the kubelet so Longhorn
-# and Garage can use them as hostPath volumes.
+# identified by the disk serials set in Proxmox, matched against the
+# /dev/disk/by-id symlink, and exposed as Talos user volumes. The kubelet
+# bind-mounts them so Longhorn and Garage can use them as hostPath volumes.
 apiVersion: v1alpha1
 kind: UserVolumeConfig
 name: longhorn
 provisioning:
   diskSelector:
-    match: disk.dev_path == "${LONGHORN_DISK}"
+    match: disk.symlinks.exists(p, p.endsWith("${LONGHORN_SERIAL}"))
 filesystem:
   type: xfs
 ---
@@ -15,7 +16,7 @@ kind: UserVolumeConfig
 name: garage
 provisioning:
   diskSelector:
-    match: disk.dev_path == "${GARAGE_DISK}"
+    match: disk.symlinks.exists(p, p.endsWith("${GARAGE_SERIAL}"))
 filesystem:
   type: xfs
 ---

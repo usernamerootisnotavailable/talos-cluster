@@ -29,7 +29,7 @@ spec:
           spec:
             accessModes:
               - ReadWriteOnce
-            storageClassName: ${storage_class}
+            storageClassName: ${storage_class_db}
             resources:
               requests:
                 storage: ${elasticsearch_storage}

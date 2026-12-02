@@ -252,5 +252,17 @@ Cloudflare token.
 The three workers have 24 GiB each. The default requests leave room for the
 system and for applications, but the database limits are deliberately modest.
 Adjust the requests and limits in the HelmRelease or CR manifests, and the sizes
-in the settings Secret, to match your workload. Longhorn replicas count against
-each worker's 100 GB disk.
+in the settings Secret, to match your workload.
+
+Database volumes use the one-replica `longhorn-db` class. The current sizes are
+3x20 GiB PostgreSQL + 3x20 GiB MariaDB + 3x20 GiB Elasticsearch + 3x5 GiB
+Valkey = 195 GiB across the cluster, about 65 GiB per worker on the 100 GB
+Longhorn disks. PostgreSQL, MariaDB, Elasticsearch and Valkey replicate the data
+themselves, so a single Longhorn copy is enough. A node loss therefore takes one
+database instance's volume with it; the remaining instances keep quorum and the
+operator rebuilds the missing instance when the node returns or is replaced.
+
+App PVCs use the default `longhorn` StorageClass with three replicas. For those,
+every worker stores a replica of every volume; keep the total app PVC size below
+the per-worker disk size. If you need more room, grow `worker.longhorn_disk_gb`
+or reduce the volume sizes before relying on the cluster for real data.

@@ -245,14 +245,20 @@ kubectl -n longhorn-system get nodes.longhorn.io
 ```
 
 The worker must have `/var/mnt/longhorn` mounted. If the user volume is missing,
-the disk selector did not match. Compare `talos.longhorn_disk` with the real
-device names from `talosctl get disks`.
+the disk selector did not match. Compare `talos.longhorn_serial` with the
+`symlinks` list from `talosctl -n <worker-ip> get disks -o yaml`. The selector
+matches a `/dev/disk/by-id/...` symlink ending in that serial. The `serial`
+column can be empty on kernels before 7.1, so `symlinks` is the field to check.
 
 ### A volume is degraded and cannot rebuild
 
-Check free space on all three workers and the replica count of the volume. With
-three replicas and three workers, one unavailable worker leaves no spare node
-for a rebuild until it returns. This is expected.
+Check free space on all three workers and the replica count of the volume. App
+volumes use three replicas; with three workers, one unavailable worker leaves no
+spare node for a rebuild until it returns. Database volumes use the
+`longhorn-db` class with one replica, so a lost node also loses that database
+instance's volume. The remaining instances keep quorum. Delete the faulted pod
+or PVC only after confirming the operator can recreate the instance from the
+primary; see the operator section below.
 
 ## Databases
 
@@ -398,5 +404,16 @@ kubectl top nodes
 kubectl describe node <node> | sed -n '/Allocated resources/,/Events/p'
 ```
 
-The default database sizes and Longhorn replicas assume the specified VM sizes.
-Lower the database requests or add workers before raising replica counts.
+`kubectl top` uses metrics-server. If it fails, check the APIService and the
+metrics-server pod:
+
+```bash
+kubectl get apiservice v1beta1.metrics.k8s.io
+kubectl -n kube-system get pods -l app.kubernetes.io/name=metrics-server
+kubectl -n kube-system logs deploy/metrics-server
+```
+
+The default database sizes and the one-replica database class fit the specified
+100 GiB Longhorn disks. Lower the database requests or add workers before raising
+replica counts; app PVCs use three Longhorn replicas and consume a full copy on
+every worker.

@@ -90,6 +90,18 @@ Each inventory file must have a non-empty `NODE_DHCP_IP`. If it is empty, the
 guest agent did not report an address. Check the Proxmox console and
 `docs/troubleshooting.md` before continuing.
 
+Before rendering the machine configurations, check that a worker sees the disk
+serials:
+
+```bash
+talosctl --insecure -n <worker-dhcp-ip> get disks -o yaml | grep -A5 symlinks
+```
+
+Each data disk should list a `/dev/disk/by-id/...` symlink ending in
+`talos-longhorn` or `talos-garage`. If they are missing, the Proxmox disk has no
+serial or the VM has not been power-cycled since it was added; the volume
+selectors will not match.
+
 ## 5. Render the machine configurations
 
 ```bash
@@ -161,7 +173,9 @@ make flux-bootstrap
 
 The script runs `flux bootstrap github` against
 `kubernetes/clusters/main`, then creates the `sops-age` Secret in `flux-system`.
-The token is not written anywhere.
+The GitHub token is not committed to Git, but Flux stores it in the cluster as
+the `flux-system` Git credentials Secret. Rotate it after bootstrap; Flux only
+needs read access to the repository after the initial push.
 
 Watch reconciliation from another terminal:
 
@@ -171,7 +185,8 @@ flux get kustomizations -w
 
 The expected order is `cluster-settings`, `infra-controllers`,
 `infra-services`, `apps`. The controllers layer can take several minutes because
-it waits for MetalLB, cert-manager, Longhorn, and the three database operators.
+it waits for MetalLB, cert-manager, Longhorn, metrics-server, and the three
+database operators.
 
 Common first-run failures:
 

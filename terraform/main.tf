@@ -87,6 +87,7 @@ resource "proxmox_virtual_environment_vm" "this" {
       size = disk.value == 1 ? try(each.value.longhorn_disk_gb, local.worker_longhorn_disk) : try(
         each.value.garage_disk_gb, local.worker_garage_disk
       )
+      serial      = disk.value == 1 ? local.talos.longhorn_serial : local.talos.garage_serial
       file_format = "raw"
       cache       = "none"
       iothread    = true
@@ -130,8 +131,8 @@ resource "local_file" "cluster_env" {
     "KUBERNETES_VERSION=${local.talos.kubernetes_version}",
     "INSTALLER_IMAGE=${local.installer_image}",
     "INSTALL_DISK=${local.talos.install_disk}",
-    "LONGHORN_DISK=${local.talos.longhorn_disk}",
-    "GARAGE_DISK=${local.talos.garage_disk}",
+    "LONGHORN_SERIAL=${local.talos.longhorn_serial}",
+    "GARAGE_SERIAL=${local.talos.garage_serial}",
     "CONTROLPLANE_COUNT=${length(local.controlplanes)}",
     "WORKER_COUNT=${length(local.workers)}",
     "",
@@ -191,6 +192,19 @@ resource "terraform_data" "validate" {
     precondition {
       condition     = local.api_vip == "" || !contains([for n in local.nodes : n.ip], local.api_vip)
       error_message = "talos.api_vip must not be one of the node addresses."
+    }
+
+    precondition {
+      condition = alltrue([
+        for serial in [local.talos.longhorn_serial, local.talos.garage_serial] :
+        can(regex("^[A-Za-z0-9._-]{1,20}$", serial))
+      ])
+      error_message = "talos.longhorn_serial and talos.garage_serial must be 1-20 characters of letters, digits, dot, underscore or hyphen. The value becomes a Proxmox disk serial and part of a udev symlink name."
+    }
+
+    precondition {
+      condition     = local.talos.longhorn_serial != local.talos.garage_serial
+      error_message = "talos.longhorn_serial and talos.garage_serial must differ so each identifies exactly one disk."
     }
   }
 }

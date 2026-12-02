@@ -38,8 +38,11 @@ talos:
     - 10.10.0.1
     - 1.1.1.1
   install_disk: /dev/sda
-  longhorn_disk: /dev/sdb
-  garage_disk: /dev/sdc
+  # Proxmox disk serials for the two worker data disks. Talos selects each
+  # user volume by matching the serial against the /dev/disk/by-id symlink, so
+  # the SCSI order does not matter. 1-20 characters; keep them unique.
+  longhorn_serial: talos-longhorn
+  garage_serial: talos-garage
   # Leave empty to auto-detect the management interface through the Talos
   # maintenance API. Set it (for example eth0) if discovery fails.
   interface: ""

@@ -7,9 +7,11 @@ resources:
   - cert-manager/helmrelease.yaml
   - cert-manager/cloudflare-api-token.sops.yaml
   - longhorn/helmrelease.yaml
+  - longhorn/storageclass-db.yaml
   - longhorn/longhorn-backup-credentials.sops.yaml
   - cnpg/helmrelease.yaml
   - cnpg/plugin-barman-cloud.yaml
   - mariadb-operator/helmrelease-crds.yaml
   - mariadb-operator/helmrelease.yaml
   - eck/helmrelease.yaml
+  - metrics-server/helmrelease.yaml

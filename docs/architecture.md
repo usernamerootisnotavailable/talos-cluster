@@ -7,8 +7,10 @@ Proxmox VE
 ├── cp-1..3      Talos control plane   4 vCPU / 4 GiB / 40 GB scsi0
 │                                         Talos API VIP on the management link
 └── worker-1..3  Talos worker          6 vCPU / 24 GiB / 40 GB scsi0
-                                          100 GB scsi1 -> /var/mnt/longhorn
-                                          500 GB scsi2 -> /var/mnt/garage
+                                          100 GB scsi1, serial talos-longhorn
+                                            -> /var/mnt/longhorn
+                                          500 GB scsi2, serial talos-garage
+                                            -> /var/mnt/garage
 
 Management network (bridge + optional VLAN)
   node addresses   configured in config/infrastructure.sops.yaml
@@ -46,14 +48,24 @@ All addresses are examples. Replace them once in the encrypted files.
 | Device | Talos view | Mount | Consumer |
 | --- | --- | --- | --- |
 | 40 GB OS disk | `/dev/sda` | Talos install target | Talos, etcd, kubelet, container images |
-| 100 GB data disk | `/dev/sdb` | `/var/mnt/longhorn` | Longhorn default disk, three replicas |
-| 500 GB data disk | `/dev/sdc` | `/var/mnt/garage` | Garage meta and data hostPath |
+| 100 GB data disk | by-id symlink for serial `talos-longhorn` | `/var/mnt/longhorn` | Longhorn default disk; one replica for DB volumes, three for app volumes |
+| 500 GB data disk | by-id symlink for serial `talos-garage` | `/var/mnt/garage` | Garage meta and data hostPath |
 
-Talos `UserVolumeConfig` documents create the two data partitions. The worker
-patch also bind-mounts both paths into the kubelet so hostPath volumes resolve.
+Talos `UserVolumeConfig` documents create the two data partitions. The selectors
+match `longhorn_serial` and `garage_serial` against the `/dev/disk/by-id`
+symlinks rather than device names, so adding or reordering disks cannot swap the
+volumes. The worker patch also bind-mounts both paths into the kubelet so
+hostPath volumes resolve.
 Longhorn points `defaultDataPath` at `/var/mnt/longhorn`, and its default disk
 reservation is set to zero because the disk is dedicated. Garage mounts
 `/var/mnt/garage/meta` and `/var/mnt/garage/data` directly.
+
+There are two Longhorn StorageClasses. `longhorn` is the default class and keeps
+three replicas for application volumes. `longhorn-db` keeps one replica for
+database volumes because PostgreSQL, MariaDB, Elasticsearch and Valkey already
+replicate their data. The database sizes add up to 195 GiB logical, about 65 GiB
+per worker on the 100 GiB disks; keeping three Longhorn replicas there would need
+1.44 TiB across only 300 GiB of raw disk.
 
 Garage runs as UID 0 inside its container. The chart cannot inject a chown init
 container, and hostPath directories created by the kubelet are root-owned. The
@@ -94,7 +106,8 @@ Kustomizations in order:
 cluster-settings   Secret/cluster-settings from settings.sops.yaml
        |
 infra-controllers  namespaces, HelmRepositories, MetalLB, cert-manager,
-       |           Longhorn, CNPG, Barman plugin, MariaDB operator, ECK
+       |           Longhorn, CNPG, Barman plugin, MariaDB operator, ECK,
+       |           metrics-server
        v
 infra-services     pool and advertisement, ClusterIssuer, wildcard Certificate,
        |           Traefik, Garage, PostgreSQL, MariaDB, Elasticsearch, Valkey,
@@ -136,7 +149,7 @@ integration exists.
 | MariaDB | mariadb-operator | 3 instances, async replication | Garage bucket `mariadb-backups` |
 | Elasticsearch | ECK | 3 master/data nodes | Garage bucket `elasticsearch-snapshots` |
 | Valkey | valkey-helm | primary, 2 replicas, 3 Sentinels, HAProxy write endpoint | Garage bucket `valkey-backups` |
-| Longhorn | Longhorn | 3 replicas per volume | Garage bucket `longhorn-backups` |
+| Longhorn | Longhorn | 1 replica for database volumes, 3 for app volumes | Garage bucket `longhorn-backups` |
 
 PostgreSQL uses the plugin API: an `ObjectStore` describes the Garage endpoint
 and credentials, and the Cluster enables WAL archiving through the plugin.
@@ -149,6 +162,10 @@ rclone.
 The Longhorn backup target is configured even though database PVCs have their
 own native backups. It gives you a place to store Longhorn volume backups and
 keeps the target ready for future volumes.
+
+metrics-server runs in `kube-system` and uses `--kubelet-insecure-tls` because
+Talos kubelet serving certificates are not trusted by metrics-server. It feeds
+`kubectl top`; there is no alerting layer.
 
 ## Decisions and reasons
 

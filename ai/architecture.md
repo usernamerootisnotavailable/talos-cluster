@@ -62,14 +62,19 @@ mariadb-operator, and CRDs before CRs at the Kustomization level.
 ## Invariants
 
 - API VIP and ingress VIP are not node addresses and are outside DHCP.
-- Every worker has `scsi0` OS, `scsi1` Longhorn, `scsi2` Garage. Talos selectors
-  are `/dev/sdb` and `/dev/sdc`.
+- Every worker has `scsi0` OS, `scsi1` Longhorn, `scsi2` Garage. The Talos
+  selectors match the Proxmox disk serials (`talos-longhorn`, `talos-garage`)
+  through the `/dev/disk/by-id` symlink, not `/dev/sd*`.
 - Talos user volumes are `longhorn` and `garage`, mounted under `/var/mnt`.
 - Worker role labels are applied by `scripts/label-workers.sh` with the admin
   kubeconfig, not by `KubeNodeConfig`. NodeRestriction rejects
   `node-role.kubernetes.io/*` from the kubelet identity. `talos-bootstrap.sh`
   and `talos-apply.sh` call the script.
 - Longhorn components schedule only on `node-role.kubernetes.io/worker`.
+- Database PVCs use `longhorn-db` with one replica; app PVCs use the default
+  `longhorn` class with three replicas. The database operators provide the
+  redundancy for database data.
+- metrics-server runs in `kube-system` and is the source for `kubectl top`.
 - Garage schedules only on workers and uses hostPath.
 - PSA `baseline` is the Talos default. `longhorn-system`, `metallb-system` and
   `garage` are privileged; `elasticsearch` is baseline because mmap is disabled
@@ -103,7 +108,8 @@ mariadb-operator, and CRDs before CRs at the Kustomization level.
   production-ready alternative and is documented in `docs/services.md`.
 - Elasticsearch is ECK with the Elastic License 2.0. SLM is configured through
   the API because `StackConfigPolicy` is Enterprise.
-- No monitoring. `make smoke-test` is the health check.
+- No monitoring or alerting. metrics-server serves `kubectl top`; `make
+  smoke-test` is the health check.
 - No image update automation; versions are edited by hand.
 - Longhorn has a backup target but no recurring job; database-native backups are
   the primary protection.
@@ -113,11 +119,14 @@ mariadb-operator, and CRDs before CRs at the Kustomization level.
 | Change | File |
 | --- | --- |
 | VM sizing/IPs | `config/infrastructure.example.yaml`, encrypted copy |
+| Disk identity (serials) | `config/infrastructure.example.yaml` + encrypted copy, `terraform/main.tf`, `talos/patches/worker.yaml.tmpl` |
 | Talos version | encrypted infrastructure file, `README.md` version table |
 | Image extensions | `talos/schematic.yaml`, then `make schematic` |
 | Static networking / hostname / VIP | `talos/patches/*.tmpl` + `scripts/talos-config.sh` |
 | Worker role labels | `scripts/label-workers.sh` + `Makefile` `workers-label` |
 | Namespace admission labels | `kubernetes/infrastructure/controllers/namespaces.yaml` |
+| Database storage class | `kubernetes/infrastructure/controllers/longhorn/storageclass-db.yaml`, `storage_class_db` in settings |
+| Metrics API | `kubernetes/infrastructure/controllers/metrics-server/helmrelease.yaml` |
 | Flux order | `kubernetes/clusters/main/*.yaml` |
 | Cluster-wide defaults | settings Secret |
 | Chart version | HelmRelease `version` |
