@@ -1,0 +1,55 @@
+# TLS front end for the Garage S3 listener. It is mounted into the garage pod as
+# a sidecar by the HelmRelease post-renderer. All object data stays on the pod:
+# nginx terminates TLS and proxies to 127.0.0.1:3900, so nothing is decrypted on
+# the cluster network.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: garage-s3-nginx
+  namespace: garage
+data:
+  nginx.conf: |
+    worker_processes auto;
+    pid /tmp/nginx.pid;
+    error_log /dev/stderr warn;
+
+    events {
+      worker_connections 2048;
+    }
+
+    http {
+      access_log /dev/stdout;
+      client_body_temp_path /tmp/client_body;
+      proxy_temp_path /tmp/proxy;
+      fastcgi_temp_path /tmp/fastcgi;
+      uwsgi_temp_path /tmp/uwsgi;
+      scgi_temp_path /tmp/scgi;
+
+      server {
+        listen 8443 ssl;
+        server_name _;
+
+        ssl_certificate /etc/garage-tls/tls.crt;
+        ssl_certificate_key /etc/garage-tls/tls.key;
+        ssl_protocols TLSv1.2 TLSv1.3;
+        ssl_session_cache shared:SSL:10m;
+        ssl_session_timeout 10m;
+
+        # S3 objects can be large; stream them instead of buffering.
+        client_max_body_size 0;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_request_buffering off;
+        proxy_buffering off;
+        proxy_connect_timeout 10s;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+
+        location / {
+          proxy_pass http://127.0.0.1:3900;
+        }
+      }
+    }

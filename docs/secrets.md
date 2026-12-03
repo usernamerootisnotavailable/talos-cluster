@@ -16,7 +16,11 @@ age private key never does.
 `make secrets-init` encrypts each `*.example.yaml` to the matching
 `*.sops.yaml`. It skips files that already exist unless you pass `FORCE=1`.
 It also generates the Talos secrets bundle with `talosctl gen secrets` and
-encrypts it.
+encrypts it, and it generates the Garage RPC secret with `openssl rand -hex 32`
+before encrypting `garage/rpc-secret.sops.yaml`. That secret is shared by the
+three Garage nodes; a value known to someone else would let them impersonate a
+node and join the cluster. `make garage-init` runs after the cluster is up and
+imports the five client S3 keys from their Secrets.
 
 The age key must be a classic X25519 key. age 1.4 generates post-quantum keys by
 default and Flux 2.10 cannot decrypt them, so `secrets-init` asks for
@@ -112,9 +116,17 @@ are the plaintext source. Generate a new key, update `.sops.yaml`, and
 re-encrypt from the live objects:
 
 ```bash
-kubectl -n postgres get secret postgres-superuser -o yaml > /tmp/secret.yaml
-sops --encrypt --in-place /tmp/secret.yaml   # after updating .sops.yaml
+umask 077
+mkdir -p build/recover
+kubectl -n postgres get secret postgres-superuser -o yaml \
+  > build/recover/postgres-superuser.sops.yaml
+sops --encrypt --in-place build/recover/postgres-superuser.sops.yaml
 ```
+
+`build/` is git-ignored and the `*.sops.yaml` suffix makes the second creation
+rule match. Repeat for each Secret, assemble the replacement
+`kubernetes/infrastructure/services/postgres/credentials.sops.yaml`, then remove
+`build/recover`.
 
 For `config/infrastructure.sops.yaml` the values are the ones you entered
 originally, so they must be re-entered by hand. `talos/secrets.sops.yaml` cannot
@@ -179,28 +191,51 @@ the new secret.
 Elasticsearch: ECK manages the `elastic` user password. Rotate it through the
 ECK file realm procedure rather than editing the generated Secret directly.
 
-### Garage access keys
+### Garage S3 keys
 
-Garage cannot change the secret of an existing key in place.
+Each backup client has its own key, scoped to its bucket. The client Secret is
+the source of truth; `make garage-init` imports the key and grants the bucket.
+Garage has no IAM and no admin key.
 
-1. Generate a new pair with `make garage-key`.
-2. Import it and grant it the same bucket permissions with `make garage-init`
-   after updating the Kubernetes Secrets (the script imports what is in the
-   Secrets).
-3. Confirm the backup client works with the new key.
-4. Delete the old key with `garage key delete <old-id>`.
+1. Generate a new access key and secret pair. A Garage access key ID starts
+   with `GK` followed by 24 hex characters; the secret can be 64 hex characters.
+
+   ```bash
+   printf 'GK%s\n' "$(openssl rand -hex 12)"
+   openssl rand -hex 32
+   ```
+
+   Do not reuse the old access key ID: `garage-init` skips a key that already
+   exists, so a changed secret under the same ID is not imported.
+2. Update the matching client Secret with `make secrets-edit FILE=...`. The
+   Secrets are `postgres-s3`, `mariadb-s3`, `valkey-s3`,
+   `elasticsearch-s3-keystore`, and `longhorn-backup-credentials`.
+3. Run `make garage-init`. It creates the new key and grants it the bucket.
+   Commit the Secret change.
+4. Confirm the backup client works: run `make s3-check` and wait for the next
+   scheduled backup.
+5. Delete the old key from Garage so it can no longer reach the bucket:
+
+   ```bash
+   kubectl -n garage exec -c garage <pod> -- /garage key delete <old-access-key>
+   ```
 
 ### Garage RPC secret
 
-Changing `garage-rpc` requires restarting every Garage node. The cluster
-protocol version is negotiated at startup, so use a simultaneous restart:
+The RPC secret authenticates Garage nodes to each other, not clients. Rotate it
+during a maintenance window:
 
-```bash
-kubectl -n garage rollout restart daemonset/garage
-```
+1. Generate a new value with `openssl rand -hex 32`.
+2. Update `kubernetes/infrastructure/services/garage/rpc-secret.sops.yaml` with
+   `make secrets-edit FILE=...` and reconcile.
+3. Restart the DaemonSet so every pod reads the new value:
+   `kubectl -n garage rollout restart ds/garage`.
+4. While the rollout runs, old and new pods cannot talk to each other. With
+   three nodes, two pods still form a quorum, but expect transient node errors.
+   Wait for all three pods and run `make s3-check`.
 
-Expect brief S3 unavailability. The node IDs and layout survive the restart
-because the metadata directory is on the host path.
+Never update one pod only. A single node with a different secret is isolated
+from the cluster.
 
 ## What must never be committed
 

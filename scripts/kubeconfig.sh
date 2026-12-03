@@ -2,6 +2,10 @@
 # Fetch or refresh build/kubeconfig from the first control plane.
 set -euo pipefail
 
+# The kubeconfig is cluster-admin material. Do not let the caller's umask
+# decide its mode while talosctl writes it.
+umask 077
+
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$repo_root"
 

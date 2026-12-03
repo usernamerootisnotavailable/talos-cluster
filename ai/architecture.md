@@ -40,8 +40,9 @@ make flux-bootstrap
   -> flux bootstrap github (path kubernetes/clusters/main)
   -> create sops-age Secret
 make garage-init
-  -> DaemonSet rollout wait
-  -> garage CLI: node id, layout assign/apply, bucket create, key import, bucket allow
+  -> read the five client Secrets
+  -> assign one zone per Garage pod, apply the layout with garage_capacity
+  -> create the five buckets and import the client keys
 ```
 
 ## Flux object graph
@@ -68,9 +69,11 @@ namespace; the DNS server is outside the cluster.
 
 - API VIP and ingress VIP are not node addresses and are outside DHCP.
 - Every worker has `scsi0` OS, `scsi1` Longhorn, `scsi2` Garage. The Talos
-  selectors match the Proxmox disk serials (`talos-longhorn`, `talos-garage`)
+  selectors match the Proxmox disk serials (`talos-longhorn`, `talos-seaweedfs`)
   through the `/dev/disk/by-id` symlink, not `/dev/sd*`.
-- Talos user volumes are `longhorn` and `garage`, mounted under `/var/mnt`.
+- Talos user volumes are `longhorn` and `seaweedfs`, mounted under `/var/mnt`.
+  The `seaweedfs` name is historical; Garage writes under
+  `/var/mnt/seaweedfs/garage`.
 - Worker role labels are applied by `scripts/label-workers.sh` with the admin
   kubeconfig, not by `KubeNodeConfig`. NodeRestriction rejects
   `node-role.kubernetes.io/*` from the kubelet identity. `talos-bootstrap.sh`
@@ -80,10 +83,17 @@ namespace; the DNS server is outside the cluster.
   `longhorn` class with three replicas. The database operators provide the
   redundancy for database data.
 - metrics-server runs in `kube-system` and is the source for `kubectl top`.
-- Garage schedules only on workers and uses hostPath.
-- PSA `baseline` is the Talos default. `longhorn-system`, `metallb-system` and
-  `garage` are privileged; `elasticsearch` is baseline because mmap is disabled
-  and ECK's init containers are unprivileged.
+- Garage pods schedule only on workers, one per worker, and each is assigned its
+  own zone by `make garage-init`. The layout uses `garage_capacity` per node.
+  Replication factor 3 with consistent mode gives a write quorum of two, so one
+  worker can be lost without stopping writes. Data and metadata are on the
+  dedicated disk; the nginx sidecar terminates TLS in the pod. The admin API
+  binds to 127.0.0.1 and has no Service.
+- PSA `baseline` is the Talos default. `longhorn-system` and `metallb-system`
+  are privileged; `garage` and `elasticsearch` are baseline because Garage only
+  needs root for the root-owned hostPath (no capabilities, read-only root), the
+  nginx sidecar is unprivileged, mmap is disabled, and ECK's init containers are
+  unprivileged.
 - Every `${...}` token in `kubernetes/**/*.yaml` has a key in the settings
   Secret. `scripts/check.sh` enforces this after decryption.
 - The settings Secret is in `flux-system`; components read it through
@@ -99,17 +109,18 @@ namespace; the DNS server is outside the cluster.
 | Proxmox API | token, network, task timeout | `make tf-apply` fails; VMs may be partially created |
 | Image Factory | unavailable, wrong schematic | ISO download fails or extension missing; Longhorn/agent break |
 | DHCP | absent on management network | maintenance mode unreachable; bootstrap stops |
-| Cloudflare | token scope, API outage | wildcard certificate does not renew |
+| Cloudflare | token scope, API outage | wildcard and S3 certificates do not renew |
 | Technitium DNS | TSIG mismatch, zone policy, server down | app records are not created or updated; public fallthrough is unaffected |
 | GitHub | token, repo permissions | `flux bootstrap` fails |
-| Garage | one node down | RF3 keeps data; layout may reshard after replacement |
+| Garage | one worker down | two of three copies remain and write quorum holds; the node rejoins and re-syncs |
 | Longhorn | disk full, node down | PVCs degrade; database pods may not schedule |
 | Operator | CRD/version mismatch | its CRs fail; first reconcile retries |
 
 ## Known design weaknesses
 
-- Garage metadata (`/var/mnt/garage/meta`) has no off-site copy. If the metadata
-  is lost, the S3 data is not recoverable even though it may still be on disk.
+- Garage backups are mutable: no versioning and no Object Lock. The off-site
+  restic export is not implemented, so a leaked backup key or a lost cluster
+  loses the backups.
 - MariaDB async replication is alpha in mariadb-operator. Galera is the
   production-ready alternative and is documented in `docs/services.md`.
 - Elasticsearch is ECK with the Elastic License 2.0. SLM is configured through
@@ -139,4 +150,5 @@ namespace; the DNS server is outside the cluster.
 | Cluster-wide defaults | settings Secret |
 | Chart version | HelmRelease `version` |
 | Backup schedule | settings Secret |
+| Garage layout and capacity | `scripts/garage-init.sh`, `garage_capacity` in settings |
 | New secret | `*.example.yaml` + `*.sops.yaml` + kustomization |

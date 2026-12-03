@@ -39,28 +39,28 @@ spec:
                 - |
                   set -eu
                   ts=$(date -u +%Y%m%dT%H%M%SZ)
-                  rclone copy /backup/dump.rdb ":garage:${valkey_bucket}/rdb/dump-$ts.rdb" --s3-no-check-bucket
-                  rclone delete ":garage:${valkey_bucket}/rdb" --min-age ${valkey_backup_retention}
+                  rclone copy /backup/dump.rdb ":s3:${valkey_bucket}/rdb/dump-$ts.rdb" --s3-no-check-bucket
+                  rclone delete ":s3:${valkey_bucket}/rdb" --min-age ${valkey_backup_retention}
               env:
-                - name: RCLONE_CONFIG_GARAGE_TYPE
+                - name: RCLONE_CONFIG_S3_TYPE
                   value: s3
-                - name: RCLONE_CONFIG_GARAGE_PROVIDER
+                - name: RCLONE_CONFIG_S3_PROVIDER
                   value: Other
-                - name: RCLONE_CONFIG_GARAGE_ENDPOINT
+                - name: RCLONE_CONFIG_S3_ENDPOINT
                   value: ${s3_endpoint}
-                - name: RCLONE_CONFIG_GARAGE_REGION
+                - name: RCLONE_CONFIG_S3_REGION
                   value: ${s3_region}
-                - name: RCLONE_CONFIG_GARAGE_FORCE_PATH_STYLE
+                - name: RCLONE_CONFIG_S3_FORCE_PATH_STYLE
                   value: "true"
-                - name: RCLONE_CONFIG_GARAGE_ACCESS_KEY_ID
+                - name: RCLONE_CONFIG_S3_ACCESS_KEY_ID
                   valueFrom:
                     secretKeyRef:
-                      name: valkey-garage
+                      name: valkey-s3
                       key: access-key-id
-                - name: RCLONE_CONFIG_GARAGE_SECRET_ACCESS_KEY
+                - name: RCLONE_CONFIG_S3_SECRET_ACCESS_KEY
                   valueFrom:
                     secretKeyRef:
-                      name: valkey-garage
+                      name: valkey-s3
                       key: secret-access-key
               volumeMounts:
                 - name: backup

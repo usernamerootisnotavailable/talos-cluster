@@ -230,17 +230,18 @@ kubectl get namespace <name> --show-labels
 kubectl -n <name> get events
 ```
 
-Talos enforces the `baseline` profile by default. Three namespaces must enforce
+Talos enforces the `baseline` profile by default. Two namespaces must enforce
 `privileged`:
 
 - `longhorn-system` for Longhorn's privileged components.
 - `metallb-system` because the speaker uses host networking and adds `NET_RAW`.
-- `garage` because it mounts its data disk with hostPath.
 
-`elasticsearch` must enforce `baseline`. ECK's prepare-fs and keystore init
-containers do not need privileged admission, and the Elasticsearch resource
-disables mmap. If you enable mmap with a privileged sysctl init container,
-switch the namespace to privileged.
+`garage` and `elasticsearch` stay at `baseline`. The Garage container runs as
+root to write the root-owned hostPath, but it drops all capabilities and has a
+read-only root filesystem, and the nginx sidecar runs unprivileged. ECK's
+prepare-fs and keystore init containers do not need privileged admission, and the
+Elasticsearch resource disables mmap. If you enable mmap with a privileged sysctl
+init container, switch the namespace to privileged.
 
 The namespace manifests in `infrastructure/controllers/namespaces.yaml` set
 these labels. If a namespace was created manually, label it or delete it and let
@@ -305,9 +306,10 @@ kubectl -n postgres get backup
 kubectl -n postgres logs postgres-1 -c plugin-barman-cloud
 ```
 
-The ObjectStore needs an endpoint with the scheme, a region (Garage requires it
-even though it is a local store), path addressing, and the bucket must exist.
-Run `make garage-init` if the bucket or key is missing.
+The ObjectStore needs an endpoint with the scheme, the `us-east-1` region, path
+addressing, and the bucket must exist. Check that `s3.example.com` resolves from
+the Postgres pods and that the certificate is valid; run `make s3-check` to test
+the key and bucket independently.
 
 ### MariaDB is not Ready
 
@@ -344,8 +346,8 @@ kubectl -n elasticsearch logs job/<setup-job>
 
 The setup CronJob runs hourly. It fails when the bucket does not exist, the
 keystore Secret is missing, or the endpoint is unreachable from the Elasticsearch
-pods. Confirm the values in `elasticsearch-s3-keystore` and run
-`make garage-init`.
+pods. Confirm the values in `elasticsearch-s3-keystore`, confirm the `garage`
+repository and `garage-daily` policy exist, then run `make s3-check`.
 
 ### Valkey authentication fails
 
@@ -367,48 +369,107 @@ healthy, HAProxy has no backend. Check the sentinel pods and their logs.
 
 ## Garage
 
-### `make garage-init` cannot find the CLI
+### `make garage-init` fails
 
-The chart image path for the binary is usually `/garage`. The script tries that
-first, then `garage`. If neither exists, inspect the image:
-
-```bash
-kubectl -n garage exec -it <pod> -- ls -l /garage /usr/bin/garage 2>&1
-```
-
-Run the same CLI commands by hand with whichever path exists.
-
-### Layout apply fails
-
-`layout apply` must be called once per version, after all `layout assign`
-commands. If the script failed halfway, inspect:
+The script waits for the DaemonSet, then runs the Garage CLI in one pod. Check
+that all three pods are Ready and that the client Secrets exist:
 
 ```bash
-kubectl -n garage exec -it <pod> -- /garage -c /etc/garage.toml layout show
+kubectl -n garage get pods -o wide
+kubectl -n garage logs ds/garage -c garage
+kubectl -n postgres get secret postgres-s3
+kubectl -n flux-system get secret cluster-settings
 ```
 
-Do not call `layout apply` twice with the same version. Fix the staged changes,
-then apply the next version.
+A missing `garage_capacity` key fails the script immediately. A pod that cannot
+start usually means the hostPath mount is missing; see the next sections.
 
-### Garage pods cannot write to the host path
+### The Garage layout shows two nodes or an old node
 
-The DaemonSet runs as root on purpose. If you changed the security context back
-to the chart default (UID 1000), the root-owned hostPath directories become
-unwritable. Either restore `runAsUser: 0` or prepare the directories with the
-right owner through a privileged job.
+`make garage-init` adds pods that are missing from the layout; it does not
+remove nodes. After a worker replacement, add the new node first, then remove
+the old node ID:
+
+```bash
+kubectl -n garage exec -c garage <pod> -- /garage status
+kubectl -n garage exec -c garage <pod> -- /garage layout remove <node-id>
+kubectl -n garage exec -c garage <pod> -- /garage layout apply --version <next-version>
+```
+
+Do not remove a node while only two nodes remain. Replication factor 3 needs
+three nodes, so add the replacement before removing the old entry.
+
+### The S3 certificate is not Ready
+
+```bash
+kubectl -n garage get certificate garage-s3 -w
+kubectl -n cert-manager get challenges,orders
+```
+
+The certificate uses the same `letsencrypt` ClusterIssuer and Cloudflare token
+as the wildcard. A DNS-01 failure here usually means the Cloudflare token or the
+zone changed. The nginx sidecar waits for the `garage-s3-tls` Secret before it
+becomes Ready.
+
+### The S3 host returns a certificate name mismatch
+
+The sidecar serves the certificate for `s3.<domain>`. Use that exact host, not
+the Service name or the VIP address. Check the certificate SANs with:
+
+```bash
+kubectl -n garage get certificate garage-s3 -o jsonpath='{.spec.dnsNames}'
+```
+
+### Garage cannot write to the host path
+
+The Talos worker patch must mount the disk at `/var/mnt/seaweedfs`, and Garage
+writes under `/var/mnt/seaweedfs/garage`. If the mount is missing, re-apply the
+worker machine config and reboot the node.
+
+```bash
+kubectl -n garage get pods -o wide
+kubectl -n garage logs ds/garage -c garage
+```
+
+Also check that `garage_capacity` leaves room on the disk. Garage stops accepting
+writes when a node's data directory fills, and the old tree still occupies space
+until it is removed.
+
+### `make s3-check` fails
+
+The check pod uses the `postgres-s3` and `mariadb-s3` Secrets. Confirm the
+Garage DaemonSet is Ready, the layout contains all three nodes, and the endpoint
+resolves from a pod:
+
+```bash
+kubectl -n garage get pods
+kubectl -n garage exec -c garage <pod> -- /garage status
+kubectl -n garage exec -c garage <pod> -- /garage layout show
+```
+
+The check writes and deletes probe objects in the postgres bucket. A failure on
+bucket isolation means the two keys were granted the wrong bucket; rerun
+`make garage-init` to reapply the grants.
+
+If the pod cannot resolve `s3.<domain>`, the node resolver is not using
+Technitium. Check `nameservers` in the infrastructure file and the Technitium
+forwarder zone. If DNS resolves but the connection times out, check the Service
+source ranges: only the management and pod CIDRs are allowed.
 
 ### A bucket is inaccessible after replacing a node
 
-Run `make garage-init` again. It adds missing nodes to the layout and applies a
-new layout version. Data reshards after the change; use `garage stats` to watch
-progress.
+The DaemonSet starts a pod on the new worker, but the node is not part of the
+layout until `make garage-init` runs. Run it, confirm the new node appears in
+`layout show`, then verify the bucket through `make s3-check`.
 
 ## Backups
 
 ### Nothing appears in a bucket
 
-- Confirm the bucket exists in `garage-init` output.
-- Confirm the service Secret contains a key that was imported into Garage.
+- Confirm the bucket exists in the `make garage-init` output and through
+  `aws s3 ls`.
+- Confirm `make garage-init` imported the service Secret key and granted it the
+  bucket. Rerun it; the script is safe to repeat.
 - Check the service-specific status object and pod logs.
 - For Elasticsearch, the CronJob must have run at least once before SLM can
   execute.
@@ -416,8 +477,9 @@ progress.
 ### Restore fails with "server not found"
 
 PostgreSQL `serverName` in the recovery Cluster must match the original cluster
-name (`postgres`), not the backup bucket name. Check `ObjectStore` and the
-`externalClusters` entry.
+name (`postgres`), not the backup bucket name. The `ObjectStore` and the
+`externalClusters` entry are both named `garage`; check that the plugin
+`barmanObjectName` matches.
 
 ## Resource pressure
 

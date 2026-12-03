@@ -10,6 +10,7 @@ flux get helmreleases -A
 kubectl get nodes -o wide
 kubectl -n longhorn-system get pods
 kubectl -n garage get pods
+kubectl -n garage get svc,ds
 kubectl -n postgres get cluster postgres -o wide
 kubectl -n mariadb get mariadb
 kubectl -n elasticsearch get elasticsearch
@@ -48,7 +49,8 @@ kubectl -n <namespace> get pods -w
 ## Upgrading Talos and Kubernetes
 
 Read the Talos release notes first. Do the control plane one node at a time, then
-the workers.
+the workers one at a time. Wait for Garage and Longhorn to become healthy
+between nodes.
 
 ```bash
 # Example: upgrade one control plane to a new Talos release with the same
@@ -71,8 +73,10 @@ kubectl get nodes
 After the upgrade:
 
 1. Run `make smoke-test`.
-2. Check that Longhorn and the database operators are healthy.
-3. Confirm that the Talos version contract in the regenerated configs matches
+2. Check that Longhorn, Garage and the database operators are healthy.
+3. Run `make s3-check` once the workers are back; Garage keeps quorum through
+   one worker restart, so the endpoint should stay available.
+4. Confirm that the Talos version contract in the regenerated configs matches
    the running version.
 
 Do not upgrade the Kubernetes minor version and the charts in the same change
@@ -85,6 +89,9 @@ window. Upgrade one layer at a time so a failure has an obvious cause.
   changes before the upgrade.
 - Database images roll one pod at a time through the operator. Watch the
   operator's conditions and the PVCs.
+- Garage upgrades roll the DaemonSet one pod at a time. Two of the three nodes
+  keep quorum during the rollout. Run `make s3-check` and confirm all three
+  Garage pods are Ready before moving on.
 - Take a manual backup before an engine upgrade. See
   [backup-restore.md](backup-restore.md).
 
@@ -108,17 +115,19 @@ The `sops-age` Secret is not managed by bootstrap. It survives the upgrade.
 3. Run `make talos-config` and `make talos-apply`. Existing nodes are skipped.
    When `build/kubeconfig` already exists, `talos-apply` also applies the worker
    role label. If it does not, run `make workers-label`.
-4. Add the new Garage node to the layout:
+4. Longhorn discovers the new node and its default disk automatically. Garage's
+   DaemonSet schedules one pod on the new worker, but the node is not part of the
+   Garage layout yet. Run `make garage-init` to assign it a new zone and apply
+   the next layout version. Until then the pod holds no data.
+5. Confirm the layout lists the new node and that the S3 endpoint still answers:
+   `make garage-init` prints `layout show`, then run `make s3-check`. Check that
+   no two nodes share a zone. Zone names come from the node's sorted position,
+   so an addition can collide with an existing zone. If it does, reassign one
+   node with `garage layout assign -z <free-zone> <node-id>` and apply the next
+   layout version.
 
-   ```bash
-   make garage-init
-   ```
-
-5. Longhorn discovers the new node and its default disk automatically. MetalLB's
-   speaker DaemonSet and the Garage DaemonSet schedule on it without changes.
-
-If the new worker should not hold Garage data, stop the DaemonSet from
-scheduling there with a node label and a nodeSelector change before joining.
+If the new worker should not hold Garage data, add a node label and adjust the
+DaemonSet `nodeSelector` before it joins. The default selects every worker.
 
 ## Worker role labels
 
@@ -142,35 +151,60 @@ operation if the script is not available.
    kubectl drain <node> --ignore-daemonsets --delete-emptydir-data
    ```
 
-2. Remove the node from the Garage layout. Read the node ID with
-   `kubectl -n garage exec -it <pod> -- /garage -c /etc/garage.toml status`,
-   then:
+2. Check Longhorn and Garage. With three workers and three replicas, Longhorn
+   keeps the volumes available on the other two workers but cannot rebuild onto
+   a third node until a replacement joins. Garage keeps two of three copies and
+   write quorum, so S3 stays available. Do not lose a second worker in this
+   state.
+
+3. If the node will return, keep it in the Garage layout and uncordon it when it
+   is back. Garage re-syncs the missing copy.
+
+4. If the node is leaving permanently, add its replacement first, following
+   "Adding a worker" and running `make garage-init`. Then remove the old node
+   from the layout. Find its ID with `garage status` in any Garage pod, then run:
 
    ```bash
-   kubectl -n garage exec -it <pod> -- /garage -c /etc/garage.toml layout remove <node-id>
-   kubectl -n garage exec -it <pod> -- /garage -c /etc/garage.toml layout apply --version <next>
+   kubectl -n garage exec -c garage <pod> -- /garage layout remove <node-id>
+   kubectl -n garage exec -c garage <pod> -- /garage layout apply --version <next-version>
    ```
 
-3. Wait until Longhorn has rebuilt all replicas off the node.
-4. Remove the entry from the configuration, run `make tf-apply`, and reset the
-   machine before it is recycled:
+   Removing the old node before the replacement is in the layout leaves two
+   nodes, and replication factor 3 cannot be satisfied with two nodes. Add the
+   replacement first.
+
+5. Reset the machine so its disks are wiped before the VM is destroyed:
 
    ```bash
    talosctl -n <node-ip> reset --graceful=false --reboot
    ```
 
-Removing a worker reduces Garage capacity and Longhorn storage. Plan the new
-capacity before removing the node.
+6. Remove the entry from the configuration and run `make tf-apply`.
+
+Removing a worker reduces Longhorn storage and Garage capacity. Keep three
+workers: replication factor 3 needs three nodes, and a second loss takes S3
+down.
 
 ## Replacing a failed worker
 
-1. Remove it from the Garage layout if it will not come back.
-2. Create a new VM with a new name, address and VM ID.
-3. Apply the Talos configuration. The new node gets a new Garage node ID; the old
-   node's data is redistributed by the layout change. The new Node object needs
-   the worker role label again, so run `make workers-label` after it registers.
-4. Run `make garage-init` to add the new node.
-5. Verify Longhorn replica rebuilds with `kubectl -n longhorn-system get replicas`.
+1. Create a new VM with a new name, address and VM ID.
+2. Apply the Talos configuration. Garage's DaemonSet starts a pod on the new
+   node, but the node is not in the layout yet. Run `make workers-label` after
+   it registers, then `make garage-init` to add it as a new zone.
+3. Confirm the layout shows the new node, then check that it has its own zone.
+   The zone name is derived from the pod's position in node-name order, so a
+   replacement can collide with a surviving node's zone. If two nodes share a
+   zone, reassign the new one with `garage layout assign -z z4 <node-id>` before
+   applying the next layout version. Then remove the failed node ID:
+
+   ```bash
+   kubectl -n garage exec -c garage <pod> -- /garage layout remove <old-node-id>
+   kubectl -n garage exec -c garage <pod> -- /garage layout apply --version <next-version>
+   ```
+
+4. Verify Longhorn replica rebuilds, Garage node status, and the S3 path with
+   `kubectl -n longhorn-system get replicas`, `kubectl -n garage get pods`, and
+   `make s3-check`. Run `make smoke-test` when the rebuilds finish.
 
 ## Draining and rebooting
 
@@ -184,6 +218,10 @@ Drain a database pod only when its operator can move the workload. For
 single-member services (Valkey primary, Elasticsearch node) a drain causes a
 short outage or a failover. Check the operator conditions after the node
 returns.
+
+Garage tolerates one worker drain at a time: two of the three copies remain and
+write quorum is two. Do not drain a second worker until the first has returned
+and its Garage node is healthy again.
 
 ## Storage
 
@@ -203,40 +241,61 @@ To grow the Longhorn disk:
 3. Grow the Talos user volume and the filesystem. Talos user volumes are
    provisioned partitions; the safest path is to re-apply a
    `UserVolumeConfig` with `grow: true` or document the new size, then run
-   `longhornctl` or the Longhorn UI to resize the disk.
+   `longhornctl` to resize the disk.
 
 Test this on a non-production cluster first. Proxmox can grow a disk, but
 shrinking is not supported.
 
-Garage capacity is set in the layout, not on the disk. `garage_capacity` in the
-settings Secret controls what the layout advertises. Leave headroom below the
-physical size.
+The worker disk mount kept the old `seaweedfs` name. Garage uses
+`/var/mnt/seaweedfs/garage` on each worker. `garage_capacity` is the capacity the
+layout advertises per node, 450G by default on the 500 GB disk. With
+replication factor 3, every object is on all three nodes, so the effective
+capacity is about one node's capacity, not three times it. Garage refuses writes
+when a node's disk fills; keep headroom for metadata and the old tree.
+
+To grow Garage storage:
+
+1. Increase `worker.seaweedfs_disk_gb` or the per-node override and run
+   `make tf-apply` to grow the Proxmox disk.
+2. Grow the Talos user volume and the filesystem, as in the Longhorn procedure
+   above.
+3. Raise `garage_capacity` and update the existing nodes. `make garage-init` only
+   adds nodes that are missing from the layout; to change capacity on a node
+   that is already in the layout, run:
+
+   ```bash
+   kubectl -n garage exec -c garage <pod> -- /garage layout assign -c <capacity> <node-id>
+   kubectl -n garage exec -c garage <pod> -- /garage layout apply --version <next-version>
+   ```
+
+Test this on a non-production cluster first. Proxmox can grow a disk, but
+shrinking is not supported.
 
 ## Moving OpenTofu state to Garage (optional)
 
-Bootstrap uses local state because Garage does not exist yet. After the cluster
-is healthy you can move the state to a Garage bucket for convenience. This is
-optional; the current workflow accepts losing local state.
+Bootstrap uses local state because Garage does not exist yet. After the
+cluster is healthy you can move the state to an S3 bucket. This is optional; the
+current workflow accepts losing local state.
 
-1. Create a bucket and a dedicated key:
-
-   ```bash
-   kubectl -n garage exec -it <garage-pod> -- /garage -c /etc/garage.toml bucket create tofu-state
-   kubectl -n garage exec -it <garage-pod> -- /garage -c /etc/garage.toml key new --name tofu-state
-   kubectl -n garage exec -it <garage-pod> -- /garage -c /etc/garage.toml bucket allow \
-     --read --write --owner tofu-state --key <access-key>
-   ```
-
-2. Expose the S3 endpoint on the workstation:
+1. Create a bucket and a dedicated key with the Garage CLI. Garage has no IAM,
+   so do not reuse a backup client key for the state bucket:
 
    ```bash
-   kubectl -n garage port-forward svc/garage 3900:3900
+   pod=$(kubectl -n garage get pods -l app.kubernetes.io/name=garage \
+     -o jsonpath='{.items[0].metadata.name}')
+   kubectl -n garage exec -c garage "$pod" -- /garage bucket create tofu-state
+   kubectl -n garage exec -c garage "$pod" -- /garage key new --name tofu-state
+   kubectl -n garage exec -c garage "$pod" -- /garage bucket allow --read --write \
+     tofu-state --key <access-key>
    ```
 
-3. Copy `terraform/backend.s3.tf.example` to `terraform/backend.tf` and adjust
-   the endpoint if needed. `backend.tf` is git-ignored so it does not change CI.
+   `garage key new` prints the access key and secret once. Store them in your
+   password manager or a SOPS-encrypted Secret. Do not commit them.
 
-4. Export the key and migrate:
+2. Copy `terraform/backend.s3.tf.example` to `terraform/backend.tf` and adjust
+   the endpoint and bucket. `backend.tf` is git-ignored so it does not change CI.
+
+3. Export the key and migrate:
 
    ```bash
    export AWS_ACCESS_KEY_ID=<access-key>
@@ -252,6 +311,7 @@ is acceptable for this cluster, but the state itself is not a backup of the VMs.
 
 ```bash
 kubectl -n traefik get certificate cluster-wildcard
+kubectl -n garage get certificate garage-s3
 kubectl -n cert-manager get challenges,orders
 kubectl -n cert-manager get clusterissuer letsencrypt
 ```
@@ -260,11 +320,13 @@ Force renewal when testing:
 
 ```bash
 kubectl -n traefik delete secret cluster-wildcard-tls
+kubectl -n garage delete secret garage-s3-tls
 ```
 
-cert-manager recreates the Secret because the Certificate object still exists.
+cert-manager recreates the Secrets because the Certificate objects still exist.
 Expect a short window with the old certificate removed until the new one is
-issued.
+issued. The Garage pods wait for `garage-s3-tls` before the TLS sidecar becomes
+Ready.
 
 ## Flux operations
 
@@ -300,7 +362,19 @@ talosctl -n <node-ip> logs kubelet
 kubectl -n <namespace> logs deploy/<name>
 kubectl -n <namespace> describe pod <pod>
 kubectl -n longhorn-system get events --sort-by=.lastTimestamp
+kubectl -n garage get pods -o wide
+kubectl -n garage logs ds/garage -c garage
 ```
+
+Garage cluster state comes from the CLI inside a pod:
+
+```bash
+kubectl -n garage exec -c garage <pod> -- /garage status
+kubectl -n garage exec -c garage <pod> -- /garage layout show
+```
+
+The chart image provides `/garage`. If `kubectl exec` reports that the path
+does not exist, drop the leading slash and use `garage`.
 
 Talos support bundles:
 

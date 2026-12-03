@@ -3,6 +3,11 @@
 # OpenTofu and the encrypted Talos secrets bundle passed by sops exec-file.
 set -euo pipefail
 
+# The talosconfig holds an os:admin client certificate and the machine configs
+# carry the cluster secrets and bootstrap token. Keep everything this script
+# writes private even when the caller's umask is permissive.
+umask 077
+
 secrets_input=${1:?usage: talos-config.sh <decrypted-talos-secrets>}
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -40,7 +45,7 @@ render() {
   local src=$1 dst=$2 content var
   content=$(<"$src")
   for var in DNS_DOMAIN POD_CIDR SERVICE_CIDR NAMESERVERS_YAML API_VIP INTERFACE \
-    NODE_NAME NODE_IP PREFIX_LENGTH GATEWAY LONGHORN_SERIAL GARAGE_SERIAL; do
+    NODE_NAME NODE_IP PREFIX_LENGTH GATEWAY LONGHORN_SERIAL SEAWEEDFS_SERIAL; do
     content=${content//\$\{$var\}/${!var-}}
   done
   printf '%s\n' "$content" >"$dst"
@@ -81,6 +86,9 @@ if [[ ! -f "$build/talosconfig" ]]; then
 else
   echo "==> keeping existing $build/talosconfig"
 fi
+# talosctl creates the file as 0666 minus the umask, and --force keeps an
+# existing file's mode. Tighten it and any pre-existing copy explicitly.
+chmod 600 "$build/talosconfig"
 
 rendered=0
 for node_env in "$inventory_dir"/*.env; do
@@ -136,6 +144,7 @@ for node_env in "$inventory_dir"/*.env; do
     "${patch_args[@]}" \
     --output "$build/talos/$NODE_NAME.yaml" \
     --output-types "$type"
+  chmod 600 "$build/talos/$NODE_NAME.yaml"
 
   if [[ "$NODE_ROLE" == "worker" ]]; then
     grep -q 'kind: UserVolumeConfig' "$build/talos/$NODE_NAME.yaml" ||

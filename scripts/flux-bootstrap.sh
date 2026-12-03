@@ -55,5 +55,5 @@ Flux is installed. The repository is reconciled from branch '$branch', path '$pa
 Watch progress with:
   flux get kustomizations -w
 
-After Garage is ready, run: make garage-init
+After Flux reconciles, run: make smoke-test and make s3-check
 EOF

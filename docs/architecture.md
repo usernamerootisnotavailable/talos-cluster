@@ -9,13 +9,15 @@ Proxmox VE
 └── worker-1..3  Talos worker          6 vCPU / 24 GiB / 40 GB scsi0
                                           100 GB scsi1, serial talos-longhorn
                                             -> /var/mnt/longhorn
-                                          500 GB scsi2, serial talos-garage
-                                            -> /var/mnt/garage
+                                          500 GB scsi2, serial talos-seaweedfs
+                                            -> /var/mnt/seaweedfs
+                                            -> /var/mnt/seaweedfs/garage
 
 Management network (bridge + optional VLAN)
   node addresses   configured in config/infrastructure.sops.yaml
   API VIP          Talos Layer2VIPConfig, announced by the control planes
   ingress VIP      MetalLB IPAddressPool, announced by the worker speakers
+  S3 VIP           second MetalLB address, used by the Garage S3 Service
 
 Kubernetes network
   pods      10.244.0.0/16 (configurable)
@@ -33,19 +35,27 @@ All addresses are examples. Replace them once in the encrypted files.
 - Application ingress: A client resolves a hostname to the ingress VIP.
   MetalLB advertises that address from a worker, Traefik terminates TLS, and the
   router forwards to the Service.
-- DNS for apps: ExternalDNS watches IngressRoutes and writes A records to the
-  Technitium Forwarder zone for `${domain}`. Technitium answers app names
-  locally; names without a local record follow the zone's `this-server`
-  forwarder to public DNS.
+- DNS for apps: ExternalDNS watches IngressRoutes and the annotated
+  LoadBalancer Services. It writes A records to the Technitium Forwarder zone for
+  `${domain}`. Technitium answers names locally; names without a local record
+  follow the zone's `this-server` forwarder to public DNS.
 - Certificates: Traefik serves a wildcard certificate held in the
   `traefik` namespace. cert-manager renews it with a DNS-01 challenge through
-  the Cloudflare API. No inbound port is needed for validation.
+  the Cloudflare API. The S3 endpoint has its own `garage-s3` Certificate for
+  `s3.${domain}` in the `garage` namespace, also issued through DNS-01. No
+  inbound port is needed for validation.
 - Application data: Applications use ClusterIP Services. Database traffic
-  stays inside the cluster. Garage exposes an in-cluster S3 endpoint on port
-  3900 and a web endpoint on 3902.
+  stays inside the cluster.
+- S3 traffic: A client resolves `s3.${domain}` to the S3 VIP. MetalLB advertises
+  that address from a worker, and the `garage-s3-public` Service forwards port
+  443 to the nginx TLS sidecar on each Garage pod. The sidecar terminates TLS on
+  8443 and proxies to Garage on `127.0.0.1:3900`. The object data is decrypted
+  only inside the pod; there is no proxy hop on the cluster network. The Service
+  accepts clients from the management and pod CIDRs only.
 - Backups: Each data service uploads its own backup format to a dedicated
-  Garage bucket through the S3 API. Garage writes blocks to the local disk on
-  the worker that hosts the bucket's shard.
+  Garage bucket through the S3 API. Garage keeps three copies of each object
+  across the workers with replication factor 3. The buckets have no versioning
+  and no Object Lock, so backups are mutable.
 
 ## Storage map
 
@@ -53,53 +63,90 @@ All addresses are examples. Replace them once in the encrypted files.
 | --- | --- | --- | --- |
 | 40 GB OS disk | `/dev/sda` | Talos install target | Talos, etcd, kubelet, container images |
 | 100 GB data disk | by-id symlink for serial `talos-longhorn` | `/var/mnt/longhorn` | Longhorn default disk; one replica for DB volumes, three for app volumes |
-| 500 GB data disk | by-id symlink for serial `talos-garage` | `/var/mnt/garage` | Garage meta and data hostPath |
+| 500 GB data disk | by-id symlink for serial `talos-seaweedfs` | `/var/mnt/seaweedfs` | Garage data and metadata under `/var/mnt/seaweedfs/garage` |
 
 Talos `UserVolumeConfig` documents create the two data partitions. The selectors
-match `longhorn_serial` and `garage_serial` against the `/dev/disk/by-id`
+match `longhorn_serial` and `seaweedfs_serial` against the `/dev/disk/by-id`
 symlinks rather than device names, so adding or reordering disks cannot swap the
 volumes. The worker patch also bind-mounts both paths into the kubelet so
 hostPath volumes resolve.
+
+The 500 GB mount path, the Talos volume name and the Proxmox serial still use
+the `seaweedfs` name from the previous object store. Garage writes only under
+`/var/mnt/seaweedfs/garage`, so the old tree stays untouched until it is
+removed. Renaming the mount is a maintenance-window change: it touches the
+Talos user volume, the machine config and the Proxmox disk serial at the same
+time.
+
 Longhorn points `defaultDataPath` at `/var/mnt/longhorn`, and its default disk
-reservation is set to zero because the disk is dedicated. Garage mounts
-`/var/mnt/garage/meta` and `/var/mnt/garage/data` directly.
+reservation is set to zero because the disk is dedicated.
 
 There are two Longhorn StorageClasses. `longhorn` is the default class and keeps
 three replicas for application volumes. `longhorn-db` keeps one replica for
 database volumes because PostgreSQL, MariaDB, Elasticsearch and Valkey already
 replicate their data. The database sizes add up to 195 GiB logical, about 65 GiB
-per worker on the 100 GiB disks; keeping three Longhorn replicas there would need
-1.44 TiB across only 300 GiB of raw disk.
+per worker on the 100 GiB disks; keeping three Longhorn replicas there would
+need 1.44 TiB across only 300 GiB of raw disk.
 
-Garage runs as UID 0 inside its container. The chart cannot inject a chown init
-container, and hostPath directories created by the kubelet are root-owned. The
-container drops all capabilities and keeps a read-only root filesystem. The
-alternative would be a privileged preparation DaemonSet or a local-path
-provisioner, both of which add more moving parts for the same result.
+## Garage
+
+Garage runs as a DaemonSet with one pod on each worker, three pods in total.
+Each pod is a separate Garage node. `make garage-init` sorts the pods by node
+name, assigns each one its own zone (`z1`, `z2`, `z3`), and applies a layout with
+`garage_capacity` per node. The default capacity is 450G, which leaves room for
+metadata and the old tree on the 500 GB disk.
+
+The cluster uses `replication_factor = 3` with `consistency_mode = consistent`.
+Every object has three copies on three zones, the write quorum is two, and the
+read quorum is two. One worker can be lost without stopping writes; reads also
+stay available. With two workers lost, one copy remains and there is no write
+quorum, so S3 is unavailable until a second node returns or is replaced.
+
+Garage has no separate metadata service. Each node keeps its metadata under
+`/var/mnt/seaweedfs/garage/meta` and snapshots it every 6 hours. If one node's
+metadata is lost, the node rebuilds it from the other two. The chart creates no
+admin Service, and the admin API binds to `127.0.0.1` inside each pod, so only
+the garage CLI run through `kubectl exec` can reach it.
+
+The buckets are `postgres-backups`, `mariadb-backups`,
+`elasticsearch-snapshots`, `valkey-backups` and `longhorn-backups`. Garage keys
+are bucket-scoped, and `make garage-init` imports each client's existing access
+key and secret from its SOPS-encrypted Secret. Garage has no IAM and no admin
+key. The five buckets have no versioning and no Object Lock.
+
+Ente and Seafile are not deployed. Garage supports SigV4, path-style addressing,
+presigned URLs, multipart uploads and CORS, which is what both applications
+need. Ente hands presigned URLs to its clients, so those clients must reach
+`s3.${domain}` directly. The Service currently allows only the management and
+pod CIDRs; phones outside that network need a VPN or a deliberate widening of
+the source ranges.
 
 ## Node labels and pod admission
 
-Workers need a worker role label because the MetalLB speaker, Longhorn components
-and Garage all select it. Talos does not add a role label to workers, and the
-kubelet identity cannot add one: Kubernetes NodeRestriction rejects
-`node-role.kubernetes.io/*` labels when a node applies them. `scripts/label-workers.sh`
-applies the label with the admin kubeconfig. `make talos-bootstrap` calls it
-after fetching the kubeconfig, and `make talos-apply` calls it for workers added
-later. Talos only removes labels it owns, so this label survives reconciliation.
-Control planes receive their role label through Talos's control-plane client.
+Workers need a worker role label because the MetalLB speaker, Longhorn
+components and Garage all select it. Talos does not add a role label to workers,
+and the kubelet identity cannot add one: Kubernetes NodeRestriction rejects
+`node-role.kubernetes.io/*` labels when a node applies them.
+`scripts/label-workers.sh` applies the label with the admin kubeconfig.
+`make talos-bootstrap` calls it after fetching the kubeconfig, and
+`make talos-apply` calls it for workers added later. Talos only removes labels it
+owns, so this label survives reconciliation. Control planes receive their role
+label through Talos's control-plane client.
 
 Talos sets Pod Security Admission to enforce `baseline` by default, with
-`warn: restricted`, and exempts only `kube-system`. Three namespaces need the
+`warn: restricted`, and exempts only `kube-system`. Two namespaces need the
 privileged label:
 
 - `longhorn-system` for Longhorn's privileged components.
 - `metallb-system` because the speaker uses host networking and adds `NET_RAW`.
-- `garage` because it mounts its data disk with hostPath.
 
-`elasticsearch` stays at `baseline`. ECK's prepare-fs and keystore init
-containers do not require privileged admission, and the Elasticsearch resource
-disables mmap. If mmap is re-enabled with a privileged sysctl init container,
-the namespace must be changed to privileged.
+`garage` stays at `baseline`. The Garage container runs as root to write the
+root-owned hostPath, but it drops all capabilities and has a read-only root
+filesystem, which baseline allows. The nginx sidecar runs as an unprivileged
+user. `elasticsearch` also stays at `baseline`. ECK's prepare-fs and keystore
+init containers do not require privileged admission, and the Elasticsearch
+resource disables mmap. If mmap is re-enabled with a privileged sysctl init
+container, the namespace must be changed to privileged.
 
 ## GitOps layout
 
@@ -114,8 +161,8 @@ infra-controllers  namespaces, HelmRepositories, MetalLB, cert-manager,
        |           metrics-server
        v
 infra-services     pool and advertisement, ClusterIssuer, wildcard Certificate,
-       |           Traefik, Garage, PostgreSQL, MariaDB, Elasticsearch, Valkey,
-       |           backup schedules
+       |           Traefik, Garage, its S3 Certificate and Service, PostgreSQL,
+       |           MariaDB, Elasticsearch, Valkey, backup schedules
        v
 apps               demo whoami application
 ```
@@ -132,29 +179,42 @@ place workloads. This keeps cross-release `dependsOn` references simple:
 cert-manager is ready before the Barman plugin is installed, and
 `mariadb-operator-crds` is ready before the MariaDB operator.
 
+The Garage layout is not part of the GitOps graph. The chart has no declarative
+layout resource, so `make garage-init` runs the Garage CLI in a pod after Flux
+has created the DaemonSet. Rerun it after a worker is added or replaced.
+
 ## Ingress and certificates
 
 MetalLB runs in L2 mode. The speaker is pinned to workers
-(`node-role.kubernetes.io/worker`) and advertises one `/32` pool that contains
-the ingress VIP. Traefik requests that address with the
+(`node-role.kubernetes.io/worker`) and advertises a pool with the ingress VIP and
+the S3 VIP. Traefik requests the ingress address with the
 `metallb.io/loadBalancerIPs` annotation and serves the default TLS store from
-the `cluster-wildcard-tls` Secret.
+the `cluster-wildcard-tls` Secret. The `garage-s3-public` Service requests the S3
+address and targets the TLS sidecar on port 8443.
 
 The `ClusterIssuer` uses the Cloudflare API token from the `cert-manager`
-namespace. The wildcard `Certificate` lists `${domain}` and `*.${domain}`. A
-DNS-01 challenge is required for the wildcard, which is why the Cloudflare
-integration exists.
+namespace. The wildcard `Certificate` lists `${domain}` and `*.${domain}`. The
+Garage `Certificate` is named `garage-s3`, lives in the `garage` namespace, and
+lists `s3.${domain}`. Its Secret is `garage-s3-tls`. A DNS-01 challenge is
+required for both, which is why the Cloudflare integration exists.
 
-ExternalDNS watches IngressRoutes through the `traefik-proxy` source. Each
-IngressRoute carries `external-dns.kubernetes.io/target: ${ingress_vip}`
-because the resource has no load balancer status. ExternalDNS stores record
-ownership in TXT records, sends RFC 2136 updates with a TSIG key to the
-Technitium Forwarder zone for `${domain}`, and reads existing records with
-AXFR. Removing an IngressRoute removes its record.
+ExternalDNS watches IngressRoutes through the `traefik-proxy` source and
+annotated LoadBalancer Services through the `service` source. Each IngressRoute
+carries `external-dns.kubernetes.io/target: ${ingress_vip}` because the resource
+has no load balancer status. The Garage Service carries
+`external-dns.alpha.kubernetes.io/hostname: s3.${domain}`. ExternalDNS stores
+record ownership in TXT records, sends RFC 2136 updates with a TSIG key to the
+Technitium Forwarder zone for `${domain}`, and reads existing records with AXFR.
+Removing an IngressRoute or the Garage Service removes its record.
+
+The ExternalDNS HelmRelease is committed with `dry-run: true`. The operator must
+remove that flag and set `logLevel` to `info` during bootstrap before
+`s3.${domain}` or any app record is created.
 
 Technitium keeps the zone's `this-server` forwarder, so names without a local
 record still resolve through public DNS. The public Cloudflare zone remains the
-authority for external clients and for the DNS-01 wildcard certificate.
+authority for external clients and for the DNS-01 certificates. Talos uses the
+Technitium address as its first nameserver, so pods resolve `s3.${domain}`.
 
 ## Data services
 
@@ -163,20 +223,26 @@ authority for external clients and for the DNS-01 wildcard certificate.
 | PostgreSQL | CloudNativePG + Barman Cloud plugin | 3 instances, Streaming replication | Garage bucket `postgres-backups` |
 | MariaDB | mariadb-operator | 3 instances, async replication | Garage bucket `mariadb-backups` |
 | Elasticsearch | ECK | 3 master/data nodes | Garage bucket `elasticsearch-snapshots` |
-| Valkey | valkey-helm | primary, 2 replicas, 3 Sentinels, HAProxy write endpoint | Garage bucket `valkey-backups` |
+| Valkey | valkey-helm | primary, 3 replicas, 3 Sentinels, HAProxy write endpoint | Garage bucket `valkey-backups` |
 | Longhorn | Longhorn | 1 replica for database volumes, 3 for app volumes | Garage bucket `longhorn-backups` |
 
-PostgreSQL uses the plugin API: an `ObjectStore` describes the Garage endpoint
-and credentials, and the Cluster enables WAL archiving through the plugin.
-MariaDB uses `PhysicalBackup` with `mariadb-backup`. Elasticsearch has no
-snapshot repository field in its CRD, so a CronJob registers the repository and
-an SLM policy through the Elasticsearch API. Valkey has no backup feature in the
-chart, so a CronJob dumps RDB from the HAProxy write endpoint and uploads it with
-rclone.
+PostgreSQL uses the plugin API: an `ObjectStore` named `garage` describes the
+S3 endpoint and credentials, and the Cluster enables WAL archiving through the
+plugin. MariaDB uses `PhysicalBackup` with `mariadb-backup`. Elasticsearch has
+no snapshot repository field in its CRD, so a CronJob registers the `garage`
+repository and a `garage-daily` SLM policy through the Elasticsearch API. Valkey
+has no backup feature in the chart, so a CronJob dumps RDB from the HAProxy write
+endpoint and uploads it with rclone.
 
 The Longhorn backup target is configured even though database PVCs have their
 own native backups. It gives you a place to store Longhorn volume backups and
 keeps the target ready for future volumes.
+
+All five backup buckets are mutable. Garage has no versioning and no Object
+Lock, so a compromised backup key can delete or overwrite the backups it can
+reach. The off-site restic export described in
+[backup-restore.md](backup-restore.md) is the only immutability and off-site
+layer, and it is not implemented in this build.
 
 metrics-server runs in `kube-system` and uses `--kubelet-insecure-tls` because
 Talos kubelet serving certificates are not trusted by metrics-server. It feeds
@@ -192,17 +258,28 @@ Flannel instead of Cilium. Talos ships Flannel, kube-network-policies is
 enabled, and MetalLB L2 works without extra CNI integration. Cilium would be a
 reasonable alternative but changes the kube-proxy and network policy story.
 
-MetalLB L2 instead of BGP. The Proxmox network does not provide BGP, and a
-single ingress VIP does not need it. The speaker is restricted to workers.
+MetalLB L2 instead of BGP. The Proxmox network does not provide BGP, and the
+two VIPs do not need it. The speaker is restricted to workers.
 
-Wildcard certificate. One DNS-01 wildcard avoids per-host ACME orders and
-keeps the Traefik configuration small. Individual `Certificate` resources can be
-added later if you need different names or issuers.
+Wildcard certificate for ingress. One DNS-01 wildcard avoids per-host ACME
+orders and keeps the Traefik configuration small. The S3 endpoint has a
+separate certificate because it is served by Garage's TLS sidecar, not Traefik.
 
-Garage layout is a scripted one-time step. Garage has no declarative layout
-in the chart or in its API that the project documents as stable, and the
-third-party operator is not mature enough for this repository. The
-`garage-init` script is idempotent and uses the official CLI.
+Garage as the object store. One pod per worker maps cleanly to three zones, and
+a replication factor of 3 with consistent quorum keeps writes available through
+a single worker loss. Garage needs no separate metadata service, and its keys
+are bucket-scoped, so each client reaches only its own bucket. The trade-off is
+no versioning and no Object Lock: backups are mutable, and off-site restic is
+the only protection against deletion or a lost cluster.
+
+TLS at the storage. Garage's S3 listener is plain HTTP. Each pod runs an
+nginx-unprivileged sidecar that terminates TLS with the `garage-s3-tls` Secret
+and proxies to `127.0.0.1:3900`. This keeps the dedicated S3 VIP, avoids a
+decryption hop on the cluster network, and reuses cert-manager.
+
+S3 credentials are per client. Each backup client has its own key, scoped to its
+own bucket by `make garage-init`. The client Secret is the source of truth, and
+the keys keep their existing values across the migration.
 
 ECK without StackConfigPolicy. Snapshot lifecycle policies through
 `StackConfigPolicy` require an Enterprise license. The CronJob uses the public
@@ -215,19 +292,27 @@ replicas, which breaks writes.
 
 ## Failure domains
 
-- One worker lost: Longhorn rebuilds replicas, Garage loses one shard copy (RF3
-  keeps data available), PostgreSQL/MariaDB/Elasticsearch lose one member, Valkey
-  fails over.
-- One control plane lost: the API VIP moves, etcd keeps quorum.
+- One worker lost: Longhorn rebuilds replicas, Garage keeps two of three copies
+  and retains write quorum, so S3 reads and writes continue, PostgreSQL,
+  MariaDB and Elasticsearch lose one member, and Valkey fails over.
+- Two workers lost: Longhorn application volumes are down to one copy and may
+  not rebuild until a node returns, Garage has one copy left and loses write
+  quorum so S3 is unavailable, and the three-instance data services are down to
+  one instance.
+- One control plane lost: the API VIP moves and etcd keeps quorum.
+- Two control planes lost: etcd loses quorum, so the Kubernetes API stops
+  accepting writes while running pods keep serving.
 - One Proxmox host lost: affected VMs must be restored or reprovisioned. Local
   data on that host is gone unless it is on a shared Proxmox datastore.
-- Garage is not a WORM target. It has no object versioning or object lock, so a
-  compromised credential can delete backups. The planned restic export to
-  offline drives is the mitigation.
+- The Garage data and the backups it holds both live on the worker disks. Losing
+  the cluster loses the backups as well as the services. Garage metadata is
+  snapshotted per node, but a snapshot on the same disk and the same cluster is
+  not an off-site copy. The off-site restic export, still not implemented, is
+  the mitigation.
 
 ## Non-goals
 
-Monitoring, alerting, log aggregation, automated DNS record management, image
+Monitoring, alerting, log aggregation, public Cloudflare DNS automation, image
 update automation, network policies beyond the CNI defaults, and the restic
 off-site export are outside this build. See
 [backup-restore.md](backup-restore.md) for the planned restic design.

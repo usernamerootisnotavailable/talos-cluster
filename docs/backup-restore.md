@@ -15,6 +15,11 @@ database instance's volume with it; the remaining instances keep quorum and the
 operator rebuilds the lost instance. The native service backups below are the
 recovery path. Longhorn volume backups are optional for database PVCs.
 
+Garage has no bucket versioning and no Object Lock. Every object in these
+buckets can be overwritten or deleted by a client with write access. The off-site
+restic export would be the only immutable copy, and it is not implemented in
+this build.
+
 The schedules use the syntax of their own system:
 
 - CNPG `ScheduledBackup`: six fields, seconds first.
@@ -27,25 +32,16 @@ cluster.
 
 ## Checking backups
 
-List objects through a port-forward to Garage:
+List objects with the S3 endpoint from `cluster-settings` and the key from the
+matching service Secret:
 
 ```bash
-kubectl -n garage port-forward svc/garage 3900:3900
-
-# In another shell
 AWS_ACCESS_KEY_ID=<access-key> AWS_SECRET_ACCESS_KEY=<secret> \
-  aws --endpoint-url http://127.0.0.1:3900 s3 ls s3://postgres-backups/
+  aws --endpoint-url https://s3.example.com s3 ls s3://postgres-backups/
 ```
 
-Use the key from the matching service Secret. For a quick in-cluster check
-without the AWS CLI:
-
-```bash
-kubectl -n garage exec -it <garage-pod> -- /garage -c /etc/garage.toml bucket list
-```
-
-That confirms the bucket exists, not that an object was written. The service's
-own status is the better signal:
+`make s3-check` runs the same access and object tests against a temporary pod.
+The service's own status is the better signal for whether a backup completed:
 
 ```bash
 kubectl -n postgres get backup -o wide
@@ -53,6 +49,10 @@ kubectl -n mariadb get physicalbackup
 kubectl -n elasticsearch get cronjob
 kubectl -n valkey get cronjob
 ```
+
+The five buckets are created and their client keys imported by
+`make garage-init`. After a cluster rebuild, run that target before expecting
+any backup client to work.
 
 ## Triggering a backup manually
 
@@ -98,14 +98,14 @@ kubectl -n valkey create job --from=cronjob/valkey-rdb-backup "valkey-rdb-$(date
 ```
 
 Longhorn: create a `RecurringJob` in `longhorn-system` with `task: backup`, then
-attach it to volumes through labels or the Longhorn UI. Database PVCs already
-have native backups, so a Longhorn job is optional.
+attach it to volumes through labels. Database PVCs already have native backups,
+so a Longhorn job is optional.
 
 ## Restoring PostgreSQL
 
-The Barman plugin restores into a new Cluster. Create the ObjectStore and
-credential Secret in the target namespace, then create a Cluster that points at
-the original backup path:
+The Barman plugin restores into a new Cluster. Create the `garage` ObjectStore
+and the credential Secret in the target namespace, then create a Cluster that
+points at the original backup path:
 
 ```yaml
 apiVersion: postgresql.cnpg.io/v1
@@ -169,16 +169,16 @@ spec:
     s3:
       bucket: mariadb-backups
       prefix: physical
-      endpoint: garage.garage.svc.cluster.local:3900
-      region: garage
+      endpoint: s3.example.com:443
+      region: us-east-1
       accessKeyIdSecretKeyRef:
-        name: mariadb-garage
+        name: mariadb-s3
         key: access-key-id
       secretAccessKeySecretKeyRef:
-        name: mariadb-garage
+        name: mariadb-s3
         key: secret-access-key
       tls:
-        enabled: false
+        enabled: true
 ```
 
 The operator downloads the physical backup before the database starts. Verify
@@ -240,27 +240,41 @@ remaining replicas rebuild from the restored primary. Verify with
 
 ## Restoring Longhorn volumes
 
-Use the Longhorn UI or a `Volume` resource with `spec.fromBackup`. The restored
-volume becomes available as a PV; bind the application PVC to it by name.
-Longhorn's documentation covers the exact CR shape. The important part is that
-the backup target already points at `s3://longhorn-backups@garage/` and the
-credential Secret is present.
+Use a `Volume` resource with `spec.fromBackup`. The Longhorn UI is disabled in
+this build; see `kubernetes/infrastructure/controllers/longhorn/helmrelease.yaml`
+before scaling it up. The restored volume becomes available as a PV; bind the
+application PVC to it by name. Longhorn's documentation covers the exact CR
+shape. The important part is that the backup target already points at
+`s3://longhorn-backups@us-east-1/` and the credential Secret is present.
+The bucket has no Object Lock, so an old backup can be overwritten or deleted by
+a leaked credential. The planned off-site restic export is the only immutable
+copy, and it is not implemented.
 
 ## Garage and the backups inside it
 
-The backup buckets live on Garage, so losing Garage loses the backups. Two cases:
+The backup buckets live in Garage on the worker disks, so losing the cluster
+loses the backups. Three cases:
 
-- **Data loss on one or more workers.** Garage RF3 keeps each block available as
-  long as at least one copy survives. Replace the node, run `make garage-init`,
-  and let the layout reshard. Verify the affected service's backups before
-  trusting them.
-- **Loss of the Garage metadata directory.** The layout and access keys live in
-  `/var/mnt/garage/meta`. That directory is not backed up by this build. Without
-  it the data blocks are effectively unreadable. Re-creating buckets and keys
-  through `make garage-init` does not recover the old layout.
+- **One worker lost.** Garage keeps two of the three copies and retains its
+  write quorum, so reads and writes continue. If the worker returns with its
+  disk intact, it rejoins automatically. If you replaced it, run
+  `make garage-init` to add the new node to the layout; Garage rebalances the
+  missing copies.
+- **Two workers lost.** One copy remains and there is no read or write quorum in
+  consistent mode, so S3 is unavailable until a second node returns. Do not rely
+  on that state for backups.
+- **Loss of the cluster.** Both the object data and the per-node metadata are
+  on the same worker disks. Garage metadata is snapshotted every 6 hours on
+  each node, but those snapshots are not off-site. A lost cluster means the
+  backups are lost with it.
 
-This is the reason the restic export below matters. Treat Garage as a staging
-target, not as the only copy.
+The buckets have no versioning and no Object Lock. A compromised backup key can
+read, overwrite or delete the objects in its own bucket. The keys are imported
+with read and write permission only, so a client key cannot delete the bucket
+itself or reach another bucket. Garage cannot provide a deletion grace period.
+Treat Garage as a staging target, not as the only copy, and treat the planned
+off-site restic export as the immutability layer. It is not implemented in this
+build.
 
 ## Off-site restic export
 

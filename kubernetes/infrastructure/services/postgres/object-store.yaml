@@ -11,11 +11,11 @@ spec:
     s3AddressingStyle: path
     s3Credentials:
       accessKeyId:
-        name: postgres-garage
+        name: postgres-s3
         key: access-key-id
       secretAccessKey:
-        name: postgres-garage
+        name: postgres-s3
         key: secret-access-key
       region:
-        name: postgres-garage
+        name: postgres-s3
         key: region
