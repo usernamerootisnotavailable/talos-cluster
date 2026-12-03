@@ -17,6 +17,7 @@ tree contains structure, examples and documentation only.
 | GitOps | Flux | 2.10.1 |
 | Ingress | MetalLB, Traefik | 0.16.2, chart 43.0.0 |
 | Certificates | cert-manager, Let's Encrypt via Cloudflare DNS-01 | chart v1.21.3 |
+| DNS records | ExternalDNS with Technitium RFC 2136 | chart 1.24.0, 0.24.0 |
 | Storage | Longhorn | 1.13.0 |
 | Observability | metrics-server | chart 3.14.0, 0.9.0 |
 | Object storage | Garage | 2.6.0, chart 0.10.7 |
@@ -64,8 +65,8 @@ ai/                instructions and context for AI agents
 4. Run `make tf-init` and `make tf-apply` to create the VMs.
 5. Run `make talos-config`, `make talos-apply` and `make talos-bootstrap`.
 6. Push the repository and run `make flux-bootstrap` with your GitHub token.
-7. After Flux has reconciled, run `make garage-init`, create the DNS records,
-   and run `make smoke-test`.
+7. After Flux has reconciled, run `make garage-init`, confirm ExternalDNS
+   created the demo record, and run `make smoke-test`.
 
 The detailed sequence, with expected output and failure handling, is in
 [docs/bootstrap.md](docs/bootstrap.md).
@@ -120,12 +121,13 @@ does not deploy or need cluster credentials. Run the same checks locally with
 ## Scope
 
 Included: the six VMs, Talos bootstrap, Flux, ingress with automatic
-certificates, Longhorn, Garage, metrics-server, four managed data services,
-backup schedules and operator documentation.
+certificates, automatic DNS records for app IngressRoutes through Technitium,
+Longhorn, Garage, metrics-server, four managed data services, backup schedules
+and operator documentation.
 
-Not included: monitoring and alerting, automated DNS records, CIS hardening,
-and the restic export of Garage buckets to off-site drives. metrics-server is
-installed for `kubectl top`, but there are no alerts. The off-site design is
-described in [docs/backup-restore.md](docs/backup-restore.md).
+Not included: monitoring and alerting, CIS hardening, public Cloudflare DNS
+automation, and the restic export of Garage buckets to off-site drives.
+metrics-server is installed for `kubectl top`, but there are no alerts. The
+off-site design is described in [docs/backup-restore.md](docs/backup-restore.md).
 
 There is no license file yet.

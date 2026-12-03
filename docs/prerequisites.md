@@ -81,14 +81,26 @@ DNS:Edit
 The token belongs in
 `kubernetes/infrastructure/controllers/cert-manager/cloudflare-api-token.sops.yaml`.
 The zone must already exist in the Cloudflare account. ACME does not need a
-public A record for the ingress hostname.
+public A record for the ingress hostname. ExternalDNS writes only to
+Technitium, so public Cloudflare records are unchanged.
 
 ## DNS
 
-Your clients need a record for `${demo_host}.${domain}` (or a wildcard
-`*.${domain}`) pointing at `ingress_vip`. This record can live in local DNS,
-Pi-hole, AdGuard Home, or Cloudflare if you use a split-horizon setup. It is not
-created by this repository.
+ExternalDNS creates app records in a Technitium Forwarder zone. Before the
+cluster can publish them, configure the DNS server:
+
+1. Create a TSIG key named `external-dns` with HMAC-SHA256.
+2. In the `${domain}` Forwarder zone, allow dynamic updates and add a security
+   policy for the `external-dns` key on `*.${domain}` with the record types
+   `A`, `AAAA`, and `TXT`.
+3. Allow zone transfer for the same TSIG key. ExternalDNS reads existing
+   records with AXFR before it updates or deletes them.
+
+Set `technitium_dns_host` and `external_dns_tsig_key_name` in the GitOps
+settings Secret, and put the TSIG secret in
+`kubernetes/infrastructure/services/external-dns/tsig-secret.sops.yaml`.
+The zone keeps its `this-server` forwarder, so names without a local record
+still resolve through public DNS.
 
 Do not place the ingress VIP, the API VIP, or any node address inside the DHCP
 pool.

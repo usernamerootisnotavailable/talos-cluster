@@ -218,6 +218,8 @@ kind: IngressRoute
 metadata:
   name: myapp
   namespace: myapp
+  annotations:
+    external-dns.kubernetes.io/target: ${ingress_vip}
 spec:
   entryPoints:
     - websecure
@@ -229,6 +231,10 @@ spec:
           port: 80
   tls: {}
 ```
+
+The annotation is required. ExternalDNS reads the `Host()` rule and uses the
+annotation as the record target because an IngressRoute has no load balancer
+status. Without it, no record is created.
 
 A standard Kubernetes Ingress can also be used. Add the cert-manager annotation
 if you want a per-host certificate instead of the wildcard:
@@ -245,7 +251,8 @@ spec:
 ```
 
 Per-host certificates use the same ClusterIssuer and therefore the same
-Cloudflare token.
+Cloudflare token. ExternalDNS only watches IngressRoutes, so a standard Ingress
+needs a manual DNS record.
 
 ## Resource planning
 

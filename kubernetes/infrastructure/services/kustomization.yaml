@@ -6,6 +6,8 @@ resources:
   - tls/cluster-issuer.yaml
   - tls/wildcard-certificate.yaml
   - traefik/helmrelease.yaml
+  - external-dns/tsig-secret.sops.yaml
+  - external-dns/helmrelease.yaml
   - garage/helmrelease.yaml
   - garage/rpc-secret.sops.yaml
   - postgres/credentials.sops.yaml

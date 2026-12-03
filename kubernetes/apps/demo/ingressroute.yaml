@@ -3,6 +3,10 @@ kind: IngressRoute
 metadata:
   name: demo
   namespace: demo
+  annotations:
+    # ExternalDNS uses this address because IngressRoute has no load balancer
+    # status. The traefik-proxy source requires the annotation.
+    external-dns.kubernetes.io/target: ${ingress_vip}
 spec:
   entryPoints:
     - websecure

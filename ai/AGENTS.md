@@ -49,7 +49,7 @@ operator documentation.
 | `scripts/label-workers.sh` | Applies the worker role label with the admin kubeconfig |
 | `kubernetes/clusters/main/` | Flux entrypoint, Kustomization objects, settings Secret |
 | `kubernetes/infrastructure/controllers/` | Namespaces, HelmRepositories, MetalLB, cert-manager, Longhorn, CNPG, Barman plugin, MariaDB operator, ECK, metrics-server |
-| `kubernetes/infrastructure/services/` | Pool, ClusterIssuer, wildcard Certificate, Traefik, Garage, databases, backup schedules |
+| `kubernetes/infrastructure/services/` | Pool, ClusterIssuer, wildcard Certificate, Traefik, ExternalDNS, Garage, databases, backup schedules |
 | `kubernetes/apps/` | Demo application |
 | `docs/` | Human documentation |
 | `ai/` | This directory |
@@ -91,6 +91,11 @@ operator documentation.
 - Flux substitutions come from the decrypted `cluster-settings` Secret. A
   settings change requires `make flux-reconcile`; dependents do not re-run on
   their own.
+- ExternalDNS (chart 1.24.0) watches IngressRoutes through the
+  `traefik-proxy` source and writes A records to the Technitium Forwarder zone
+  over RFC 2136 with a TSIG key. Every IngressRoute needs the
+  `external-dns.kubernetes.io/target` annotation. Technitium must allow dynamic
+  updates, the TSIG security policy for the record types, and AXFR.
 - The age key must be classic X25519. age 1.4 post-quantum keys fail in Flux
   2.10.
 - `scripts/tofu.sh` and `scripts/talos-config.sh` copy the `sops exec-file`
