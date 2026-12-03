@@ -23,11 +23,19 @@ stringData:
   # one-replica class. Budget: 3x20 + 3x20 + 3x20 + 3x5 = 195Gi logical, about
   # 65Gi per worker on the 100Gi Longhorn disks.
   storage_class_db: longhorn-db
-  s3_endpoint: http://garage.garage.svc.cluster.local:3900
-  s3_endpoint_hostport: garage.garage.svc.cluster.local:3900
-  s3_region: garage
-  garage_s3_root_domain: .s3.garage.internal
+  s3_endpoint: https://s3.example.com
+  s3_endpoint_hostport: s3.example.com:443
+  s3_region: us-east-1
+  # Capacity per Garage node for the layout. The 500G worker disk also holds
+  # metadata and the old SeaweedFS tree until it is removed.
   garage_capacity: 450G
+  # MetalLB address for the S3 endpoint and the management network that may
+  # reach it. The same network must resolve s3.${domain} through Technitium.
+  s3_vip: 10.10.0.51
+  management_cidr: 10.10.0.0/24
+  # Must match talos.pod_cidr in the infrastructure file. The backup pods use
+  # this range when they reach the S3 VIP.
+  pod_cidr: 10.244.0.0/16
   longhorn_replicas: "3"
   longhorn_bucket: longhorn-backups
   traefik_replicas: "2"

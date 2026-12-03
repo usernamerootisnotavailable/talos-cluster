@@ -22,7 +22,7 @@ operator documentation.
 6. Keep the public tree free of real topology. Examples use `example.com`,
    documentation ranges and placeholder credentials.
 7. Do not run `tofu apply`, `tofu destroy`, `flux bootstrap`, `talosctl
-   apply-config`, `talosctl bootstrap`, or `garage-init` against a live system
+   apply-config`, `talosctl bootstrap`, or `s3-check` against a live system
    unless the user explicitly asks. They mutate infrastructure.
 8. Do not run `git push`, `git commit` or rewrite history unless asked.
 9. Keep the layering: settings Secret, then controllers, then services, then
@@ -62,9 +62,10 @@ operator documentation.
   `ResolverConfig`. `talosctl gen config` emits most of them; patches add the
   rest.
 - Worker disks are `scsi1`/`scsi2` with the Proxmox serials `talos-longhorn`
-  and `talos-garage`. `UserVolumeConfig` matches those serials through the
+  and `talos-seaweedfs`. `UserVolumeConfig` matches those serials through the
   `/dev/disk/by-id` symlink and mounts the volumes at `/var/mnt/longhorn` and
-  `/var/mnt/garage`.
+  `/var/mnt/seaweedfs`. The second name is historical; Garage writes under
+  `/var/mnt/seaweedfs/garage`.
 - `machine.kubelet.extraMounts` is still used for the two host paths. It is
   deprecated but accepted by Talos 1.14.
 - Longhorn runs only on workers, uses `defaultDataPath=/var/mnt/longhorn`, and
@@ -74,25 +75,36 @@ operator documentation.
 - metrics-server runs in `kube-system` with `--kubelet-insecure-tls` (Talos
   kubelet serving certificates are not trusted by metrics-server) and backs
   `kubectl top`.
-- Garage runs as a DaemonSet with hostPath data and UID 0 because the chart
-  cannot chown root-owned host directories. Node identity lives in
-  `/var/mnt/garage/meta`.
+- Garage runs as a DaemonSet with one pod per worker. Each pod is its own zone,
+  assigned by `make garage-init`, which also applies the layout and imports the
+  five client keys from their Secrets. The cluster uses
+  `replication_factor = 3` and `consistency_mode = consistent`, so the write
+  quorum is two and one worker can be lost without stopping writes. Data and
+  metadata live under `/var/mnt/seaweedfs/garage/{data,meta}`; metadata is
+  snapshotted every 6 hours. An nginx-unprivileged sidecar terminates TLS on
+  8443 with the `garage-s3-tls` Secret and proxies to `127.0.0.1:3900`. The
+  admin API binds to 127.0.0.1 and has no Service.
 - Workers need `node-role.kubernetes.io/worker` for MetalLB, Longhorn and
   Garage. Talos cannot set that label through the kubelet (`NodeRestriction`
   rejects role labels); `scripts/label-workers.sh` applies it with the admin
   kubeconfig. It runs from `talos-bootstrap.sh` and `talos-apply.sh` when a
   kubeconfig exists.
-- Talos enforces PSA `baseline` by default. `longhorn-system`,
-  `metallb-system` (speaker hostNetwork and `NET_RAW`) and `garage` (hostPath)
-  are privileged. `elasticsearch` is intentionally `baseline`: ECK's init
-  containers are unprivileged and mmap is disabled.
-- Garage layout and bucket setup are not declarative. `scripts/garage-init.sh`
-  is the supported path and is idempotent.
+- Talos enforces PSA `baseline` by default. `longhorn-system` and
+  `metallb-system` (speaker hostNetwork and `NET_RAW`) are privileged.
+  `garage` and `elasticsearch` are intentionally `baseline`: Garage runs as root
+  only to write the root-owned hostPath, drops all capabilities, and uses a
+  read-only root filesystem; the nginx sidecar is unprivileged. ECK's init
+  containers are unprivileged, and mmap is disabled.
+- `make garage-init` creates the five backup buckets and imports each client key
+  from its Secret. Garage keys are bucket-scoped and there is no IAM or admin
+  key. The buckets have no versioning and no Object Lock; backups are mutable,
+  and off-site restic is the only immutability layer.
 - Flux substitutions come from the decrypted `cluster-settings` Secret. A
   settings change requires `make flux-reconcile`; dependents do not re-run on
   their own.
 - ExternalDNS (chart 1.24.0) watches IngressRoutes through the
-  `traefik-proxy` source and writes A records to the Technitium Forwarder zone
+  `traefik-proxy` source and annotated LoadBalancer Services through the
+  `service` source, and writes A records to the Technitium Forwarder zone
   over RFC 2136 with a TSIG key. Every IngressRoute needs the
   `external-dns.kubernetes.io/target` annotation. Technitium must allow dynamic
   updates, the TSIG security policy for the record types, and AXFR.
@@ -113,8 +125,9 @@ make talos-config talos-apply talos-bootstrap
 make workers-label          # cluster-admin role label, idempotent
 make flux-bootstrap         # requires GITHUB_OWNER, GITHUB_REPO, GITHUB_TOKEN
 make flux-reconcile
-make garage-init
+make garage-init            # assign the Garage layout and import client keys
 make smoke-test
+make s3-check               # live S3 auth, bucket isolation, presigned URL, multipart
 make check                  # static checks, no cluster needed
 make check-manifests        # Kustomize builds with stub secrets
 make check-talos            # offline Talos config render
@@ -142,7 +155,8 @@ static validation.
 ## Known weak points
 
 - MariaDB asynchronous replication is labelled alpha by the operator.
-- Garage metadata has no off-site copy; the restic export is not implemented.
+- Garage backups are mutable: no versioning and no Object Lock. The off-site
+  restic export is not implemented and is the only immutability layer.
 - No monitoring or alerting. metrics-server is installed for `kubectl top`;
   Longhorn and database health is checked by `make smoke-test`.
 - Elasticsearch is ECK/Elastic License 2.0; `StackConfigPolicy` is Enterprise, so

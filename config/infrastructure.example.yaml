@@ -8,7 +8,9 @@ proxmox:
   endpoint: https://pve.example.com:8006/
   api_token_id: terraform@pve!talos
   api_token_secret: REPLACE_WITH_PROXMOX_API_TOKEN_SECRET
-  insecure: true
+  # Verify the Proxmox API certificate. Set true only when the host uses a
+  # self-signed certificate and the management network is trusted.
+  insecure: false
   node_name: pve
   iso_datastore_id: local
   os_datastore_id: local-lvm
@@ -35,14 +37,15 @@ talos:
   gateway: 10.10.0.1
   prefix_length: 24
   nameservers:
-    - 10.10.0.1
+    # Technitium answers the ${domain} zone, so pods can resolve the S3 endpoint.
+    - 10.10.0.53
     - 1.1.1.1
   install_disk: /dev/sda
   # Proxmox disk serials for the two worker data disks. Talos selects each
   # user volume by matching the serial against the /dev/disk/by-id symlink, so
   # the SCSI order does not matter. 1-20 characters; keep them unique.
   longhorn_serial: talos-longhorn
-  garage_serial: talos-garage
+  seaweedfs_serial: talos-seaweedfs
   # Leave empty to auto-detect the management interface through the Talos
   # maintenance API. Set it (for example eth0) if discovery fails.
   interface: ""
@@ -57,7 +60,7 @@ vm_defaults:
     memory_mib: 24576
     os_disk_gb: 40
     longhorn_disk_gb: 100
-    garage_disk_gb: 500
+    seaweedfs_disk_gb: 500
 
 controlplanes:
   - name: cp-1

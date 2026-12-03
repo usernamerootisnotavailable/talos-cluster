@@ -20,6 +20,7 @@ spec:
       name: rfc2136
     sources:
       - traefik-proxy
+      - service
     policy: sync
     registry: txt
     txtOwnerId: technitium-${cluster_name}

@@ -13,10 +13,10 @@ filesystem:
 ---
 apiVersion: v1alpha1
 kind: UserVolumeConfig
-name: garage
+name: seaweedfs
 provisioning:
   diskSelector:
-    match: disk.symlinks.exists(p, p.endsWith("${GARAGE_SERIAL}"))
+    match: disk.symlinks.exists(p, p.endsWith("${SEAWEEDFS_SERIAL}"))
 filesystem:
   type: xfs
 ---
@@ -30,9 +30,9 @@ machine:
           - bind
           - rshared
           - rw
-      - destination: /var/mnt/garage
+      - destination: /var/mnt/seaweedfs
         type: bind
-        source: /var/mnt/garage
+        source: /var/mnt/seaweedfs
         options:
           - bind
           - rshared

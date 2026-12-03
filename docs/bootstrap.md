@@ -14,11 +14,12 @@ network with DHCP.
 make secrets-init
 ```
 
-This creates the age key if needed, encrypts the example files, and generates
+This creates the age key if needed, encrypts the example files, generates the
+Garage RPC secret with `openssl rand -hex 32`, and generates
 `talos/secrets.sops.yaml`. It prints the location of the age key. Move a copy of
 that key to your password manager now.
 
-Expected output ends with the list of encrypted files and three next steps. If
+Expected output ends with the list of encrypted files and four next steps. If
 `.sops.yaml` still points at the placeholder recipient, the script stops with an
 error instead of encrypting.
 
@@ -32,7 +33,6 @@ make secrets-edit FILE=config/infrastructure.sops.yaml
 make secrets-edit FILE=kubernetes/clusters/main/settings/settings.sops.yaml
 make secrets-edit FILE=kubernetes/infrastructure/controllers/cert-manager/cloudflare-api-token.sops.yaml
 make secrets-edit FILE=kubernetes/infrastructure/controllers/longhorn/longhorn-backup-credentials.sops.yaml
-make secrets-edit FILE=kubernetes/infrastructure/services/garage/rpc-secret.sops.yaml
 make secrets-edit FILE=kubernetes/infrastructure/services/postgres/credentials.sops.yaml
 make secrets-edit FILE=kubernetes/infrastructure/services/mariadb/credentials.sops.yaml
 make secrets-edit FILE=kubernetes/infrastructure/services/elasticsearch/s3-keystore.sops.yaml
@@ -42,15 +42,27 @@ make secrets-edit FILE=kubernetes/infrastructure/services/valkey/credentials.sop
 Minimum changes:
 
 - Proxmox endpoint, token ID, token secret, node name and datastores.
-- Every node name, address and VM ID. Keep the API VIP and ingress VIP outside
-  the DHCP range.
-- Domain, ACME email, ingress VIP.
-- All passwords, the Garage RPC secret (`openssl rand -hex 32`), and the S3 keys
-  (`make garage-key`).
+- Every node name, address and VM ID. Keep the API VIP, ingress VIP and S3 VIP
+  outside the DHCP range.
+- Domain, ACME email, ingress VIP, S3 VIP, and the `s3_endpoint` and
+  `s3_endpoint_hostport` values that match the domain.
+- `garage_capacity`, the per-node capacity used by `make garage-init`. The
+  default 450G leaves room for metadata and the old tree on the 500 GB disk.
+- All passwords and the five S3 client keys. A Garage access key ID starts with
+  `GK` followed by 24 hex characters; the secret can be 64 hex characters.
+  Generate a pair with:
+
+  ```bash
+  printf 'GK%s\n' "$(openssl rand -hex 12)"
+  openssl rand -hex 32
+  ```
+
+  Put both values in the matching client Secret. `make garage-init` imports
+  them into Garage later and refuses the all-zero example values.
 - `talos.schematic_id` is filled in by the next step, leave the placeholder.
 
-The placeholder Garage keys and passwords are valid syntax but not secrets. Do
-not leave any `REPLACE_WITH_...` or all-zero value in place.
+Do not leave any `REPLACE_WITH_...` or all-zero value in place. The placeholder
+S3 keys and passwords are valid syntax but not secrets.
 
 ## 3. Register the Talos schematic
 
@@ -98,7 +110,7 @@ talosctl --insecure -n <worker-dhcp-ip> get disks -o yaml | grep -A5 symlinks
 ```
 
 Each data disk should list a `/dev/disk/by-id/...` symlink ending in
-`talos-longhorn` or `talos-garage`. If they are missing, the Proxmox disk has no
+`talos-longhorn` or `talos-seaweedfs`. If they are missing, the Proxmox disk has no
 serial or the VM has not been power-cycled since it was added; the volume
 selectors will not match.
 
@@ -197,38 +209,49 @@ Common first-run failures:
 | HelmRelease not ready | Pods cannot schedule or pull images; inspect `kubectl describe` |
 | Post-build substitution error | A `${placeholder}` without a settings key; run `make check` |
 
-## 9. Initialise Garage
+## 9. DNS and the first HTTPS request
 
-Garage has no declarative layout, so this step is scripted:
-
-```bash
-make garage-init
-```
-
-The script waits for the Garage DaemonSet, assigns one node per zone, applies
-layout version 1, imports the S3 keys from the Kubernetes Secrets, creates the
-five backup buckets and grants access. It is safe to run again. If a worker is
-replaced, run it again to add the new node to the layout.
-
-## 10. DNS and the first HTTPS request
-
-ExternalDNS creates the `demo.<domain>` record in Technitium after Flux
-reconciles the services layer. The HelmRelease starts with `dry-run: true`;
-review the first plan in the controller logs, then remove that flag and set
-`logLevel` to `info`. If the record is still missing, check the controller logs
-and the Technitium TSIG policy in [prerequisites.md](prerequisites.md). Then:
+ExternalDNS is configured to create the `demo.<domain>` and `s3.<domain>`
+records in Technitium. The HelmRelease starts with `dry-run: true`, so the first
+reconcile only logs the intended plan. Review it in the controller logs, then
+remove that flag and set `logLevel` to `info`. Commit and push the change; Flux
+applies it on its next interval, or run `make flux-reconcile`. After that the
+records are created. If they are still missing, check the controller logs and
+the Technitium TSIG policy in [prerequisites.md](prerequisites.md). Then:
 
 ```bash
 curl -v "https://demo.<domain>"
+curl -sS -o /dev/null -w '%{http_code}\n' "https://s3.<domain>/"
 ```
 
-The certificate can take a minute after the ClusterIssuer is ready. Watch it
+The S3 request is unauthenticated, so Garage answers with an S3 error code. Any
+HTTP response proves that DNS, the VIP, the TLS sidecar and Garage are reachable;
+`curl -f` would treat the expected error as a failure.
+
+The certificates can take a minute after the ClusterIssuer is ready. Watch them
 with:
 
 ```bash
 kubectl -n traefik get certificate cluster-wildcard -w
+kubectl -n garage get certificate garage-s3 -w
 kubectl -n cert-manager get challenges,orders
 ```
+
+## 10. Verify the Garage S3 layer
+
+`make garage-init` assigns the three Garage pods to their own zones, applies the
+layout with `garage_capacity` per node, creates the five backup buckets, and
+imports each client key from its Secret. It is safe to re-run.
+
+```bash
+make garage-init
+make s3-check
+```
+
+`make s3-check` verifies per-client bucket isolation, presigned URLs and
+multipart upload. It does not test Object Lock because Garage has no Object
+Lock. If a worker is replaced, run `make garage-init` again to add the new node
+to the layout; the old node ID has to be removed manually.
 
 ## 11. Run the smoke test
 
@@ -236,10 +259,11 @@ kubectl -n cert-manager get challenges,orders
 make smoke-test
 ```
 
-It checks node readiness, the Traefik VIP, the wildcard certificate, all four
-data services, Garage cluster health, and the presence of the backup schedules.
-It does not list S3 objects; the first scheduled backup is the real proof. See
-[backup-restore.md](backup-restore.md) for triggering one manually.
+It checks node readiness, the Traefik VIP, the wildcard and S3 certificates, all
+four data services, the Garage DaemonSet, the S3 endpoint, and the presence of
+the backup schedules. It does not list S3 objects; the first scheduled backup is
+the real proof. See [backup-restore.md](backup-restore.md) for triggering one
+manually.
 
 ## 12. Remove the installer ISO
 

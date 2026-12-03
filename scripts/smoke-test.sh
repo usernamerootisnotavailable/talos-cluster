@@ -60,10 +60,15 @@ longhorn_nodes_ready() {
 
 admission_labels() {
   local ns
-  for ns in metallb-system garage longhorn-system; do
+  for ns in metallb-system longhorn-system; do
     kubectl get namespace "$ns" --show-labels 2>/dev/null |
       grep -q 'pod-security.kubernetes.io/enforce=privileged' || return 1
   done
+  kubectl get namespace garage >/dev/null 2>&1 || return 1
+  if kubectl get namespace garage --show-labels 2>/dev/null |
+    grep -q 'pod-security.kubernetes.io/enforce=privileged'; then
+    return 1
+  fi
   kubectl get namespace elasticsearch --show-labels 2>/dev/null |
     grep -q 'pod-security.kubernetes.io/enforce=baseline' || return 1
 }
@@ -131,10 +136,24 @@ valkey_ready() {
 }
 
 garage_healthy() {
-  local pod
-  pod=$(kubectl -n garage get pods -o name 2>/dev/null | head -n1) || return 1
-  [[ -n "$pod" ]] || return 1
-  kubectl -n garage exec "$pod" -- /garage -c /etc/garage.toml status 2>/dev/null | grep -q 'HEALTHY NODES'
+  kubectl -n garage rollout status daemonset/garage --timeout=2s >/dev/null 2>&1
+}
+
+garage_s3_certificate() {
+  local status
+  status=$(kubectl -n garage get certificate garage-s3 \
+    -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)
+  [[ "$status" == "True" ]]
+}
+
+s3_endpoint_ready() {
+  local endpoint code
+  endpoint=$(setting s3_endpoint)
+  [[ -n "$endpoint" ]] || return 1
+  # Garage answers unsigned requests with an S3 error, so any HTTP response
+  # proves the TLS sidecar and Garage are reachable.
+  code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$endpoint/" 2>/dev/null || true)
+  [[ -n "$code" && "$code" != "000" ]]
 }
 
 backup_objects_exist() {
@@ -158,7 +177,9 @@ check "PostgreSQL cluster Ready" postgres_ready
 check "MariaDB Ready" mariadb_ready
 check "Elasticsearch healthy" elasticsearch_healthy
 check "Valkey responds to PING" valkey_ready
-check "Garage cluster healthy" garage_healthy
+check "Garage DaemonSet Ready" garage_healthy
+check "Garage S3 certificate Ready" garage_s3_certificate
+check "S3 endpoint responds" s3_endpoint_ready
 check "backup schedules exist" backup_objects_exist
 
 echo

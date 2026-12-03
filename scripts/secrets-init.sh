@@ -6,15 +6,26 @@ set -euo pipefail
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$repo_root"
 
+command -v openssl >/dev/null 2>&1 || {
+  echo "missing openssl (required to generate the Garage RPC secret)" >&2
+  exit 1
+}
+
 key_file=${SOPS_AGE_KEY_FILE:-"$HOME/.config/sops/age/keys.txt"}
 force=${FORCE:-0}
 
-# The Talos secrets bundle is written to a private temp directory outside the
-# repository and removed on every exit path, including interrupts.
+# The Talos secrets bundle is generated in a private temp directory outside the
+# repository. The encrypted copy is built in a temp directory under talos/ and
+# renamed into place, so an interrupt cannot leave plaintext at the tracked
+# path. Both temp directories are removed on every exit path.
 plain_dir=""
+secrets_tmp_dir=""
 cleanup() {
   if [[ -n "$plain_dir" ]]; then
     rm -rf "$plain_dir"
+  fi
+  if [[ -n "$secrets_tmp_dir" ]]; then
+    rm -rf "$secrets_tmp_dir"
   fi
 }
 trap cleanup EXIT
@@ -65,7 +76,13 @@ while IFS= read -r -d '' src; do
     skipped=$((skipped + 1))
     continue
   fi
-  cp "$src" "$dst"
+  if [[ "$dst" == *"/garage/rpc-secret.sops.yaml" ]]; then
+    # A node-visible placeholder would let Garage bind nodes with a known
+    # secret; generate a fresh 32-byte value on first creation.
+    sed "s|REPLACE_WITH_64_HEX_CHARS|$(openssl rand -hex 32)|" "$src" >"$dst"
+  else
+    cp "$src" "$dst"
+  fi
   if ! sops --encrypt --in-place "$dst"; then
     rm -f "$dst"
     echo "ERROR: failed to encrypt $dst; plaintext copy removed" >&2
@@ -78,18 +95,35 @@ done < <(find config kubernetes -type f -name '*.example.yaml' -print0)
 if [[ ! -f talos/secrets.sops.yaml || "$force" = "1" ]]; then
   plain_dir=$(mktemp -d "${TMPDIR:-/tmp}/talos-secrets.XXXXXX")
   plain="$plain_dir/secrets.yaml"
-  rm -f talos/secrets.sops.yaml
   echo "==> generating Talos secrets bundle"
   talosctl gen secrets -o "$plain"
   chmod 600 "$plain"
-  cp "$plain" talos/secrets.sops.yaml
-  if ! sops --encrypt --in-place talos/secrets.sops.yaml; then
-    rm -f talos/secrets.sops.yaml
+
+  # Encrypt into a sibling temp directory and rename into place. The override
+  # makes sops match the talos/*.sops.yaml creation rule, so the whole document
+  # is encrypted with the same rules as before.
+  secrets_tmp_dir=$(mktemp -d talos/.secrets-tmp.XXXXXX)
+  tmp_secrets="$secrets_tmp_dir/secrets.sops.yaml"
+  if ! sops --encrypt --input-type yaml --output-type yaml \
+    --filename-override talos/secrets.sops.yaml \
+    --output "$tmp_secrets" "$plain"; then
     echo "ERROR: failed to encrypt the Talos secrets bundle" >&2
     exit 1
   fi
+  if ! sops --decrypt "$tmp_secrets" >/dev/null 2>&1; then
+    echo "ERROR: encrypted Talos secrets bundle failed validation" >&2
+    exit 1
+  fi
+  mv -f "$tmp_secrets" talos/secrets.sops.yaml
+  rm -rf "$secrets_tmp_dir"
+  secrets_tmp_dir=""
   echo "==> encrypted talos/secrets.sops.yaml"
 else
+  if ! sops --decrypt talos/secrets.sops.yaml >/dev/null 2>&1; then
+    echo "ERROR: talos/secrets.sops.yaml is not valid SOPS output." >&2
+    echo "       If it contains a plaintext bundle, remove it and re-run with FORCE=1." >&2
+    exit 1
+  fi
   echo "==> talos/secrets.sops.yaml exists, keeping it"
 fi
 
@@ -103,9 +137,12 @@ Next steps:
        make secrets-edit FILE=kubernetes/clusters/main/settings/settings.sops.yaml
        make secrets-edit FILE=kubernetes/infrastructure/services/postgres/credentials.sops.yaml
      ... and the other *.sops.yaml files under kubernetes/.
-  2. Register the Image Factory schematic and store its ID:
+  2. After the cluster is up, assign the Garage layout and import the client
+     keys from the edited Secrets:
+       make garage-init
+  3. Register the Image Factory schematic and store its ID:
        make schematic
-  3. Follow docs/bootstrap.md.
+  4. Follow docs/bootstrap.md.
 
 Keep $key_file out of this repository. It is the only key that can decrypt these files.
 EOF

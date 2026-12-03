@@ -19,23 +19,29 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Setup OpenTofu
-        uses: opentofu/setup-opentofu@v1
+        uses: opentofu/setup-opentofu@9d84900f3238fab8cd84ce47d658d25dd008be2f # v1.0.8
         with:
           tofu_version: 1.13.9
 
       - name: Setup kubectl
-        uses: azure/setup-kubectl@v4
+        uses: azure/setup-kubectl@776406bce94f63e41d621b960d78ee25c8b76ede # v4.0.1
         with:
           version: v1.37.1
 
       - name: Install talosctl
         run: |
-          curl -fsSL -o "$RUNNER_TEMP/talosctl" \
-            "https://github.com/siderolabs/talos/releases/download/v1.14.7/talosctl-linux-amd64"
-          sudo install -m 0755 "$RUNNER_TEMP/talosctl" /usr/local/bin/talosctl
+          version=v1.14.7
+          # SHA-256 of talosctl-linux-amd64 for v1.14.7.
+          sha256=823deb86e20d79f08d000b266e63e4bffc772ee80364ce405bad5659bcacfb18
+          base="https://github.com/siderolabs/talos/releases/download/${version}"
+          curl -fsSL -o "$RUNNER_TEMP/talosctl-linux-amd64" "$base/talosctl-linux-amd64"
+          echo "$sha256  $RUNNER_TEMP/talosctl-linux-amd64" | sha256sum -c -
+          sudo install -m 0755 "$RUNNER_TEMP/talosctl-linux-amd64" /usr/local/bin/talosctl
 
       - name: Install ShellCheck
         run: |

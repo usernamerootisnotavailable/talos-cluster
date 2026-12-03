@@ -6,3 +6,4 @@ metadata:
 spec:
   addresses:
     - ${ingress_vip}/32
+    - ${s3_vip}/32

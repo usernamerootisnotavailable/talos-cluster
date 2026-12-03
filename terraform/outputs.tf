@@ -29,7 +29,7 @@ output "talos" {
     iso_url            = local.iso_url
     install_disk       = local.talos.install_disk
     longhorn_serial    = local.talos.longhorn_serial
-    garage_serial      = local.talos.garage_serial
+    seaweedfs_serial   = local.talos.seaweedfs_serial
   }
 }
 

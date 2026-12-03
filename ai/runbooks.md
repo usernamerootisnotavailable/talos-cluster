@@ -88,25 +88,47 @@ tree encrypted to a temporary test key.
 3. `make talos-config`, `make talos-apply`. Existing nodes are skipped. When
    `build/kubeconfig` exists, `talos-apply` runs `make workers-label`; otherwise
    run it after bootstrap.
-4. `make garage-init` to add the node to the layout.
-5. Verify the worker label and Longhorn: `kubectl get nodes -l
-   node-role.kubernetes.io/worker`, `kubectl -n longhorn-system get
-   nodes.longhorn.io`.
+4. Garage's DaemonSet schedules a pod on the new worker, but the node is not in
+   the layout yet. Run `make garage-init` to assign a new zone and apply the
+   layout.
+5. Verify the worker label, Garage and Longhorn: `kubectl get nodes -l
+   node-role.kubernetes.io/worker`, `kubectl -n garage get pods`,
+   `kubectl -n garage exec -c garage <pod> -- /garage layout show`,
+   `kubectl -n longhorn-system get nodes.longhorn.io`.
 
 ## Replace a worker
 
-1. Remove the old node from the Garage layout (status, layout remove, layout
-   apply next version).
-2. Provision a new entry with a new name, IP and VM ID.
-3. `make tf-apply`, `make talos-config`, `make talos-apply`, `make
-   workers-label`, `make garage-init`.
-4. Confirm Longhorn replica rebuilds and run `make smoke-test`.
+1. Provision a new entry with a new name, IP and VM ID.
+2. `make tf-apply`, `make talos-config`, `make talos-apply`, `make
+   workers-label`.
+3. `make garage-init` adds the new node to the layout. Check `layout show`: the
+   zone name comes from the node's sorted position, so a replacement can share a
+   zone with a surviving node. If it does, reassign it to a free zone (for
+   example `garage layout assign -z z4 <node-id>`) before the next layout apply.
+   Then remove the failed node ID with `garage layout remove <id>` and
+   `garage layout apply --version <next>`. Do not remove the old node while only
+   two nodes remain; `replication_factor = 3` needs three nodes.
+4. Confirm Garage node status, Longhorn replica rebuilds and `make s3-check`,
+   then run `make smoke-test`.
+
+## Garage layout
+
+`make garage-init` is the layout entrypoint. It adds pods that are missing from
+the layout, assigns one zone per node in node-name order, applies the layout
+with `garage_capacity`, creates the five buckets and imports the client keys.
+It does not remove nodes and does not change the capacity of an existing node.
+
+To remove or resize a node, use the Garage CLI in a pod, then apply the next
+layout version. Do not apply a layout with fewer than three nodes while
+`replication_factor = 3`; removing a node early leaves the cluster without a
+third copy.
 
 ## Restore PostgreSQL
 
 Use the recovery manifest in `docs/backup-restore.md`. `serverName` must be
-`postgres`. Create the ObjectStore and garage credential Secret in the target
-namespace first. Do not reuse the running Cluster name.
+`postgres`, and the `ObjectStore`, `externalClusters` and plugin references are
+`garage`. Create the Garage credential Secret in the target namespace first. Do
+not reuse the running Cluster name.
 
 ## Debug a failed bootstrap
 

@@ -8,8 +8,11 @@ resources:
   - traefik/helmrelease.yaml
   - external-dns/tsig-secret.sops.yaml
   - external-dns/helmrelease.yaml
-  - garage/helmrelease.yaml
+  - garage/nginx-configmap.yaml
   - garage/rpc-secret.sops.yaml
+  - garage/helmrelease.yaml
+  - garage/s3-certificate.yaml
+  - garage/s3-public-service.yaml
   - postgres/credentials.sops.yaml
   - postgres/object-store.yaml
   - postgres/cluster.yaml

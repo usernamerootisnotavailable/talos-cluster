@@ -11,9 +11,9 @@ CLUSTER_DIR := kubernetes/clusters/main
 BUILD := build
 export SOPS_AGE_KEY_FILE ?= $(HOME)/.config/sops/age/keys.txt
 
-.PHONY: help tools build-dirs secrets-init secrets-edit secrets-rotate schematic \
+.PHONY: help tools build-dirs secrets-init secrets-edit secrets-rotate garage-init s3-check schematic \
 	tf-init tf-plan tf-apply tf-destroy talos-config talos-apply talos-bootstrap \
-	kubeconfig workers-label flux-bootstrap flux-reconcile garage-init garage-key \
+	kubeconfig workers-label flux-bootstrap flux-reconcile \
 	smoke-test check check-manifests check-talos clean
 
 help:
@@ -41,9 +41,9 @@ help:
 	  'GitOps:' \
 	  '  make flux-bootstrap               install Flux and the SOPS age secret (needs GITHUB_* env)' \
 	  '  make flux-reconcile               reconcile cluster-settings, controllers, services, apps' \
-	  '  make garage-init                  one-time Garage layout, bucket and key setup' \
-	  '  make garage-key                   print a fresh Garage key pair as a secret snippet' \
+	  '  make garage-init                  assign the Garage layout and import the client buckets and keys' \
 	  '  make smoke-test                   cluster health checks' \
+	  '  make s3-check                     S3 auth, bucket isolation, presigned URL and multipart checks' \
 	  '  make check                        static validation (no cluster required)' \
 	  '  make check-manifests              build Kustomizations with stub secrets' \
 	  '  make check-talos                  render Talos configs offline' \
@@ -109,11 +109,11 @@ flux-reconcile: tools
 garage-init: tools
 	@scripts/garage-init.sh
 
-garage-key: tools
-	@scripts/new-garage-key.sh
-
 smoke-test: tools
 	@scripts/smoke-test.sh
+
+s3-check: tools
+	@scripts/check-s3.sh
 
 check: tools
 	@scripts/check.sh

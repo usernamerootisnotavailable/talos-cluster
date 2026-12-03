@@ -23,6 +23,18 @@ spec:
     global:
       nodeSelector:
         node-role.kubernetes.io/worker: ""
+    # The UI is an unauthenticated proxy for the Longhorn manager API. The chart
+    # has no policy that scopes it to human operators, so keep it off and let
+    # operators use kubectl and the Volume resources. Scale it up temporarily
+    # with an explicit NetworkPolicy if the UI is needed for debugging.
+    longhornUI:
+      replicas: 0
+    networkPolicies:
+      # restrictInternalTraffic limits the manager API to Longhorn components.
+      # It is the chart default; setting both values here makes the intent
+      # explicit and keeps app pods out of the manager service.
+      enabled: true
+      restrictInternalTraffic: true
     preUpgradeChecker:
       jobEnabled: false
     defaultSettings:

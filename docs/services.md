@@ -16,8 +16,7 @@ Nothing is published through Traefik unless you add an Ingress or IngressRoute.
 | Valkey write and read | `valkey-haproxy.valkey.svc.cluster.local:6379` | HAProxy tracks the current master |
 | Valkey read replicas | `valkey-read.valkey.svc.cluster.local:6379` | Read-only |
 | Valkey Sentinel | `valkey-sentinel.valkey.svc.cluster.local:26379` | For Sentinel-aware clients |
-| Garage S3 | `garage.garage.svc.cluster.local:3900` | Path-style S3, region `garage` |
-| Garage admin | `garage-admin.garage.svc.cluster.local:3903` | `/health` and metrics |
+| Garage S3 | `https://s3.${domain}` | TLS, path-style S3, region `us-east-1` |
 
 Service names depend on the release names in the manifests. If a name does not
 resolve, list the Services in the namespace:
@@ -176,36 +175,51 @@ chart values.
 
 ## Garage S3
 
-Garage is the S3 endpoint for cluster workloads. It uses path-style addressing
-and the region name `garage`.
+Garage is the S3 endpoint for backups and for the future Ente/Seafile
+workloads. It uses path-style addressing with region `us-east-1`. Each Garage
+pod terminates TLS with an nginx sidecar, so the S3 VIP has end-to-end TLS
+without a proxy hop on the cluster network.
 
 ```bash
 AWS_ACCESS_KEY_ID=<access-key-id> \
 AWS_SECRET_ACCESS_KEY=<secret-access-key> \
-aws --endpoint-url http://garage.garage.svc.cluster.local:3900 s3 ls
+aws --endpoint-url https://s3.${domain} s3 ls
 ```
 
-To create storage for a new application:
+Run that from the management network; `s3.${domain}` resolves through Technitium
+to the S3 VIP. The certificate is public, so no CA bundle is needed. The Service
+allows only the management and pod CIDRs.
 
-1. Generate a key with `make garage-key`.
+`make garage-init` creates the five backup buckets and imports each client key
+from its Secret: `postgres-backups`, `mariadb-backups`,
+`elasticsearch-snapshots`, `valkey-backups` and `longhorn-backups`. Keys are
+bucket-scoped; Garage has no IAM and no admin key. The buckets have no
+versioning and no Object Lock, so a compromised backup key can read, overwrite
+or delete the objects in its own bucket. The keys are imported with read and
+write permission only, so a client key cannot delete the bucket itself or reach
+another bucket. The planned off-site restic export in
+[backup-restore.md](backup-restore.md) is the only immutability layer, and it is
+not implemented in this build.
+
+To add an application bucket:
+
+1. Create the bucket and a key with the Garage CLI, or extend
+   `scripts/garage-init.sh` and rerun it.
 2. Put the key in a SOPS-encrypted Secret in the application namespace.
-3. Import the key and create the bucket in Garage:
+3. Grant the key access to that bucket only. Garage keys are bucket-scoped, so
+   there is no policy document to maintain.
 
-```bash
-POD=$(kubectl -n garage get pods -o name | head -n1)
-kubectl -n garage exec -it "$POD" -- /garage -c /etc/garage.toml key import \
-  <access-key-id> <secret-access-key> -n myapp --yes
-kubectl -n garage exec -it "$POD" -- /garage -c /etc/garage.toml bucket create myapp-data
-kubectl -n garage exec -it "$POD" -- /garage -c /etc/garage.toml bucket allow \
-  --read --write --owner myapp-data --key <access-key-id>
-```
+Ente and Seafile are not deployed in this build. Garage supports SigV4,
+path-style addressing, presigned URLs, multipart uploads and CORS, which is what
+both applications need. Ente hands presigned URLs to its clients, so those
+clients must reach `s3.${domain}` directly. The Service currently allows only the
+management and pod CIDRs; phones outside that network need a VPN or a deliberate
+widening. Seafile uses the S3 endpoint only from its server, so it does not need
+client access.
 
-If `/garage` is not found in the image, use `garage` instead. The built-in
-`make garage-init` does the same for the five backup buckets.
-
-Garage has no object versioning and no object lock. Treat it as a backup target
-that can be damaged by a compromised credential. The restic export described in
-[backup-restore.md](backup-restore.md) is the protection against that.
+The ExternalDNS HelmRelease is committed with `dry-run: true`. Until the operator
+removes that flag, `s3.${domain}` is not created in Technitium and none of these
+commands resolve.
 
 ## Ingress and certificates
 
@@ -273,3 +287,8 @@ App PVCs use the default `longhorn` StorageClass with three replicas. For those,
 every worker stores a replica of every volume; keep the total app PVC size below
 the per-worker disk size. If you need more room, grow `worker.longhorn_disk_gb`
 or reduce the volume sizes before relying on the cluster for real data.
+
+Garage uses the 500 GB worker disks, not Longhorn. With `garage_capacity` at
+450G per node and replication factor 3, the effective S3 capacity is about
+450 GB. The five backup buckets live on the same disks, so size them against the
+expected database and index growth.

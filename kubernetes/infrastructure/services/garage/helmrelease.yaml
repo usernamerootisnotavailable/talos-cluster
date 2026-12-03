@@ -21,39 +21,134 @@ spec:
     crds: CreateReplace
   values:
     fullnameOverride: garage
+    # One garage node per worker, each on its own zone. Garage's layout step is
+    # run by 'make garage-init' after the DaemonSet is ready.
     deployment:
       kind: DaemonSet
     nodeSelector:
       node-role.kubernetes.io/worker: ""
     garage:
+      # Three copies on three zones. With consistency_mode=consistent the write
+      # quorum is two, so one worker can be lost without stopping writes.
       replicationFactor: "3"
+      consistencyMode: "consistent"
       existingRpcSecret: garage-rpc
+      metadataAutoSnapshotInterval: "6h"
       kubernetesSkipCrd: false
+      rpcBindAddr: "0.0.0.0:3901"
+      # The admin API can rewrite the layout and every key. Bind it to the pod
+      # loopback so only the garage CLI run through kubectl exec can reach it;
+      # the chart's admin Service stays disabled.
+      admin:
+        apiBindAddr: "127.0.0.1:3903"
       s3:
         api:
+          bindAddr: "0.0.0.0:3900"
           region: ${s3_region}
-          rootDomain: ${garage_s3_root_domain}
+          # Path-style addressing only; Ente and Seafile are configured for it.
+          rootDomain: ""
+    # The 500 GB worker disk is still mounted at /var/mnt/seaweedfs. Keep the
+    # mount path stable across the SeaweedFS to Garage migration; Garage uses a
+    # subdirectory so the old data stays readable until it is removed.
     persistence:
       enabled: true
       meta:
-        hostPath: /var/mnt/garage/meta
+        hostPath: /var/mnt/seaweedfs/garage/meta
       data:
-        hostPath: /var/mnt/garage/data
+        hostPath: /var/mnt/seaweedfs/garage/data
+    # hostPath directories are root-owned and fsGroup does not chown them, so
+    # Garage runs as root with a read-only root filesystem and no capabilities.
     podSecurityContext:
       runAsUser: 0
       runAsGroup: 0
-      fsGroup: 0
+      # The sidecar's emptyDir must be writable by its nginx user (101). hostPath
+      # volumes are not chowned by fsGroup, so Garage still writes them as root.
+      fsGroup: 101
+      # The chart defaults to runAsNonRoot, which conflicts with runAsUser 0.
+      # The garage container needs root to write the root-owned hostPath.
+      runAsNonRoot: false
     securityContext:
       capabilities:
         drop:
           - ALL
       readOnlyRootFilesystem: true
-    service:
-      admin:
-        enabled: true
     resources:
       requests:
         cpu: 250m
         memory: 512Mi
       limits:
         memory: 2Gi
+  # Garage's S3 listener is plain HTTP. The sidecar terminates TLS on 8443 with
+  # the cert-manager certificate and forwards to 127.0.0.1:3900, so the S3 VIP
+  # keeps end-to-end TLS without adding a proxy hop on the network.
+  postRenderers:
+    - kustomize:
+        patches:
+          - target:
+              kind: DaemonSet
+              name: garage
+            patch: |
+              apiVersion: apps/v1
+              kind: DaemonSet
+              metadata:
+                name: garage
+              spec:
+                template:
+                  spec:
+                    containers:
+                      - name: garage-tls
+                        image: nginxinc/nginx-unprivileged:1.31.7-alpine3.24
+                        imagePullPolicy: IfNotPresent
+                        command:
+                          - nginx
+                          - -c
+                          - /etc/nginx/garage/nginx.conf
+                          - -g
+                          - daemon off;
+                        securityContext:
+                          runAsUser: 101
+                          runAsGroup: 101
+                          runAsNonRoot: true
+                          allowPrivilegeEscalation: false
+                          readOnlyRootFilesystem: true
+                          capabilities:
+                            drop:
+                              - ALL
+                        ports:
+                          - name: s3-tls
+                            containerPort: 8443
+                            protocol: TCP
+                        readinessProbe:
+                          tcpSocket:
+                            port: 8443
+                          initialDelaySeconds: 3
+                          periodSeconds: 10
+                        livenessProbe:
+                          tcpSocket:
+                            port: 8443
+                          initialDelaySeconds: 10
+                          periodSeconds: 20
+                        resources:
+                          requests:
+                            cpu: 20m
+                            memory: 32Mi
+                          limits:
+                            memory: 128Mi
+                        volumeMounts:
+                          - name: garage-s3-tls
+                            mountPath: /etc/garage-tls
+                            readOnly: true
+                          - name: garage-s3-nginx
+                            mountPath: /etc/nginx/garage
+                            readOnly: true
+                          - name: garage-s3-tmp
+                            mountPath: /tmp
+                    volumes:
+                      - name: garage-s3-tls
+                        secret:
+                          secretName: garage-s3-tls
+                      - name: garage-s3-nginx
+                        configMap:
+                          name: garage-s3-nginx
+                      - name: garage-s3-tmp
+                        emptyDir: {}

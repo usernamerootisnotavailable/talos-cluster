@@ -23,6 +23,9 @@ need Proxmox access.
 - Proxmox VE 8 or 9 with API access enabled.
 - One or more cluster nodes that can run the six VMs. Each node needs enough
   memory and cores for the sizes in `config/infrastructure.example.yaml`.
+- All three workers are needed for Garage. The object store keeps three copies
+  with replication factor 3, one zone per worker, and loses quorum if two
+  workers are unavailable.
 - An ISO-capable datastore reachable from the selected node. The Talos ISO is
   downloaded through the Proxmox API.
 - A datastore for VM disks. The example uses `local-lvm` for both OS and data
@@ -65,8 +68,10 @@ pveum user token add terraform@pve talos --privsep 0
 The token value is shown once. Record the token secret and token ID
 (`terraform@pve!talos`) in `config/infrastructure.sops.yaml`.
 
-`proxmox.insecure: true` is required if Proxmox uses its default self-signed
-certificate.
+The Proxmox API certificate must be trusted by the workstation. If Proxmox uses
+its default self-signed certificate, install that CA in the workstation trust
+store. Set `proxmox.insecure: true` only on a management network you trust;
+it disables certificate verification for the VM API.
 
 ## Cloudflare
 
@@ -86,8 +91,10 @@ Technitium, so public Cloudflare records are unchanged.
 
 ## DNS
 
-ExternalDNS creates app records in a Technitium Forwarder zone. Before the
-cluster can publish them, configure the DNS server:
+ExternalDNS creates app records and the `s3.<domain>` record in a Technitium
+Forwarder zone. The Talos nameservers must use Technitium for `<domain>` so pods
+can resolve the S3 endpoint. Before the cluster can publish records, configure
+the DNS server:
 
 1. Create a TSIG key named `external-dns` with HMAC-SHA256.
 2. In the `${domain}` Forwarder zone, allow dynamic updates and add a security
@@ -102,8 +109,8 @@ settings Secret, and put the TSIG secret in
 The zone keeps its `this-server` forwarder, so names without a local record
 still resolve through public DNS.
 
-Do not place the ingress VIP, the API VIP, or any node address inside the DHCP
-pool.
+Do not place the ingress VIP, the S3 VIP, the API VIP, or any node address
+inside the DHCP pool.
 
 ## GitHub
 
@@ -133,5 +140,5 @@ cannot read them, and `secrets-init` refuses to continue with one.
 | Proxmox CPU | 3 x 4 vCPU control planes + 3 x 6 vCPU workers = 30 vCPU allocated |
 | Proxmox memory | 3 x 4 GiB + 3 x 24 GiB = 84 GiB allocated |
 | Datastore space | 6 x 40 GB OS + 3 x 100 GB Longhorn + 3 x 500 GB Garage |
-| Network | 6 node addresses, 1 API VIP, 1 ingress VIP, DHCP for bootstrap |
+| Network | 6 node addresses, 1 API VIP, 1 ingress VIP, 1 S3 VIP, DHCP for bootstrap |
 | Cloudflare | One zone, one scoped API token |

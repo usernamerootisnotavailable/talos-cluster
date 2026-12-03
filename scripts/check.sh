@@ -39,7 +39,7 @@ namespace_enforces() {
   ' kubernetes/infrastructure/controllers/namespaces.yaml
 }
 
-for ns in metallb-system garage longhorn-system; do
+for ns in metallb-system longhorn-system; do
   if namespace_enforces "$ns" privileged; then
     pass "namespace $ns enforces privileged"
   else
@@ -166,6 +166,18 @@ if grep -q 'REPLACE_WITH_YOUR_AGE_PUBLIC_KEY' .sops.yaml; then
   skip "age recipient is still the placeholder (run 'make secrets-init')"
 else
   pass "age recipient configured in .sops.yaml"
+fi
+
+echo "==> SOPS files are encrypted"
+plaintext_sops=0
+while IFS= read -r -d '' f; do
+  if ! grep -q '^sops:' "$f"; then
+    fail "$f has no SOPS metadata; a plaintext file may have been committed"
+    plaintext_sops=1
+  fi
+done < <(find config kubernetes talos -name '*.sops.yaml' -print0 2>/dev/null)
+if [[ "$plaintext_sops" -eq 0 ]]; then
+  pass "every *.sops.yaml file has SOPS metadata"
 fi
 
 echo

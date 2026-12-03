@@ -18,15 +18,15 @@ locals {
 
   build_dir = "${abspath(path.module)}/../build"
 
-  controlplane_cores   = try(local.defaults.controlplane.cores, 4)
-  controlplane_memory  = try(local.defaults.controlplane.memory_mib, 4096)
-  controlplane_os_disk = try(local.defaults.controlplane.os_disk_gb, 40)
-  worker_cores         = try(local.defaults.worker.cores, 6)
-  worker_memory        = try(local.defaults.worker.memory_mib, 24576)
-  worker_os_disk       = try(local.defaults.worker.os_disk_gb, 40)
-  worker_longhorn_disk = try(local.defaults.worker.longhorn_disk_gb, 100)
-  worker_garage_disk   = try(local.defaults.worker.garage_disk_gb, 500)
-  iso_attached         = try(local.proxmox.iso_attached, true)
+  controlplane_cores    = try(local.defaults.controlplane.cores, 4)
+  controlplane_memory   = try(local.defaults.controlplane.memory_mib, 4096)
+  controlplane_os_disk  = try(local.defaults.controlplane.os_disk_gb, 40)
+  worker_cores          = try(local.defaults.worker.cores, 6)
+  worker_memory         = try(local.defaults.worker.memory_mib, 24576)
+  worker_os_disk        = try(local.defaults.worker.os_disk_gb, 40)
+  worker_longhorn_disk  = try(local.defaults.worker.longhorn_disk_gb, 100)
+  worker_seaweedfs_disk = try(local.defaults.worker.seaweedfs_disk_gb, 500)
+  iso_attached          = try(local.proxmox.iso_attached, true)
 }
 
 resource "proxmox_download_file" "talos_iso" {
@@ -85,9 +85,9 @@ resource "proxmox_virtual_environment_vm" "this" {
       interface    = "scsi${disk.value}"
       datastore_id = local.proxmox.data_datastore_id
       size = disk.value == 1 ? try(each.value.longhorn_disk_gb, local.worker_longhorn_disk) : try(
-        each.value.garage_disk_gb, local.worker_garage_disk
+        each.value.seaweedfs_disk_gb, local.worker_seaweedfs_disk
       )
-      serial      = disk.value == 1 ? local.talos.longhorn_serial : local.talos.garage_serial
+      serial      = disk.value == 1 ? local.talos.longhorn_serial : local.talos.seaweedfs_serial
       file_format = "raw"
       cache       = "none"
       iothread    = true
@@ -132,7 +132,7 @@ resource "local_file" "cluster_env" {
     "INSTALLER_IMAGE=${local.installer_image}",
     "INSTALL_DISK=${local.talos.install_disk}",
     "LONGHORN_SERIAL=${local.talos.longhorn_serial}",
-    "GARAGE_SERIAL=${local.talos.garage_serial}",
+    "SEAWEEDFS_SERIAL=${local.talos.seaweedfs_serial}",
     "CONTROLPLANE_COUNT=${length(local.controlplanes)}",
     "WORKER_COUNT=${length(local.workers)}",
     "",
@@ -196,15 +196,15 @@ resource "terraform_data" "validate" {
 
     precondition {
       condition = alltrue([
-        for serial in [local.talos.longhorn_serial, local.talos.garage_serial] :
+        for serial in [local.talos.longhorn_serial, local.talos.seaweedfs_serial] :
         can(regex("^[A-Za-z0-9._-]{1,20}$", serial))
       ])
-      error_message = "talos.longhorn_serial and talos.garage_serial must be 1-20 characters of letters, digits, dot, underscore or hyphen. The value becomes a Proxmox disk serial and part of a udev symlink name."
+      error_message = "talos.longhorn_serial and talos.seaweedfs_serial must be 1-20 characters of letters, digits, dot, underscore or hyphen. The value becomes a Proxmox disk serial and part of a udev symlink name."
     }
 
     precondition {
-      condition     = local.talos.longhorn_serial != local.talos.garage_serial
-      error_message = "talos.longhorn_serial and talos.garage_serial must differ so each identifies exactly one disk."
+      condition     = local.talos.longhorn_serial != local.talos.seaweedfs_serial
+      error_message = "talos.longhorn_serial and talos.seaweedfs_serial must differ so each identifies exactly one disk."
     }
   }
 }

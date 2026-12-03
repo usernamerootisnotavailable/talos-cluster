@@ -1,0 +1,23 @@
+# Public S3 endpoint for backups and the Ente/Seafile clients. It targets the TLS
+# sidecar on 8443; Garage itself listens on plain HTTP only on localhost.
+apiVersion: v1
+kind: Service
+metadata:
+  name: garage-s3-public
+  namespace: garage
+  annotations:
+    metallb.io/loadBalancerIPs: ${s3_vip}
+    external-dns.alpha.kubernetes.io/hostname: s3.${domain}
+spec:
+  type: LoadBalancer
+  loadBalancerSourceRanges:
+    - ${management_cidr}
+    - ${pod_cidr}
+  selector:
+    app.kubernetes.io/name: garage
+    app.kubernetes.io/instance: garage
+  ports:
+    - name: https
+      port: 443
+      targetPort: 8443
+      protocol: TCP
