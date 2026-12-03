@@ -212,8 +212,11 @@ replaced, run it again to add the new node to the layout.
 
 ## 10. DNS and the first HTTPS request
 
-Create a DNS record for `demo.<domain>` (or `*.<domain>`) pointing at the
-ingress VIP in whatever resolver your clients use. Then:
+ExternalDNS creates the `demo.<domain>` record in Technitium after Flux
+reconciles the services layer. The HelmRelease starts with `dry-run: true`;
+review the first plan in the controller logs, then remove that flag and set
+`logLevel` to `info`. If the record is still missing, check the controller logs
+and the Technitium TSIG policy in [prerequisites.md](prerequisites.md). Then:
 
 ```bash
 curl -v "https://demo.<domain>"

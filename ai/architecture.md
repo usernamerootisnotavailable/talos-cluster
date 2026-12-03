@@ -59,6 +59,11 @@ HelmReleases are all in `flux-system` with `targetNamespace`. `dependsOn` is
 used for cert-manager -> plugin-barman-cloud, mariadb-operator-crds ->
 mariadb-operator, and CRDs before CRs at the Kustomization level.
 
+ExternalDNS is in the services layer, after Traefik, because it watches the
+IngressRoute CRDs that the Traefik chart installs. It sends RFC 2136 updates to
+the Technitium Forwarder zone. The TSIG secret is in the `external-dns`
+namespace; the DNS server is outside the cluster.
+
 ## Invariants
 
 - API VIP and ingress VIP are not node addresses and are outside DHCP.
@@ -95,6 +100,7 @@ mariadb-operator, and CRDs before CRs at the Kustomization level.
 | Image Factory | unavailable, wrong schematic | ISO download fails or extension missing; Longhorn/agent break |
 | DHCP | absent on management network | maintenance mode unreachable; bootstrap stops |
 | Cloudflare | token scope, API outage | wildcard certificate does not renew |
+| Technitium DNS | TSIG mismatch, zone policy, server down | app records are not created or updated; public fallthrough is unaffected |
 | GitHub | token, repo permissions | `flux bootstrap` fails |
 | Garage | one node down | RF3 keeps data; layout may reshard after replacement |
 | Longhorn | disk full, node down | PVCs degrade; database pods may not schedule |
@@ -110,6 +116,8 @@ mariadb-operator, and CRDs before CRs at the Kustomization level.
   the API because `StackConfigPolicy` is Enterprise.
 - No monitoring or alerting. metrics-server serves `kubectl top`; `make
   smoke-test` is the health check.
+- DNS automation depends on an external Technitium server. Its zone and TSIG
+  configuration are not managed by Flux or validated by `make check`.
 - No image update automation; versions are edited by hand.
 - Longhorn has a backup target but no recurring job; database-native backups are
   the primary protection.

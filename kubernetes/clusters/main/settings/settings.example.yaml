@@ -59,3 +59,7 @@ stringData:
   valkey_backup_schedule: 15 3 * * *
   valkey_backup_retention: 30d
   demo_host: demo
+  # Technitium DNS server used by ExternalDNS for RFC 2136 and AXFR.
+  technitium_dns_host: 10.10.0.53
+  # TSIG key name created in Technitium for ExternalDNS.
+  external_dns_tsig_key_name: external-dns

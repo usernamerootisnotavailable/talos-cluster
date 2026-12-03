@@ -54,6 +54,16 @@ document kind on workers). Use the render script as the CI gate.
 4. `kubectl kustomize <layer>` and `make check`.
 5. Push, `make flux-reconcile`, then `flux get helmreleases -A`.
 
+## Add an IngressRoute with a DNS record
+
+1. Create the IngressRoute with a `Host()` rule and `tls: {}`.
+2. Add `external-dns.kubernetes.io/target: ${ingress_vip}` to its metadata
+   annotations.
+3. Apply it and wait for one ExternalDNS interval.
+4. Check the controller log and query the record:
+   `kubectl -n external-dns logs deploy/external-dns --tail=50` and
+   `dig @<technitium> <host> A +short`.
+
 ## Update a chart or image
 
 1. Edit the HelmRelease `version` or the settings image key.

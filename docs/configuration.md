@@ -14,6 +14,7 @@ re-encrypts it on save.
 | `config/infrastructure.sops.yaml` | Proxmox endpoint and token, VM topology, addresses, Talos and Kubernetes versions, disk serials |
 | `kubernetes/clusters/main/settings/settings.sops.yaml` | GitOps settings: domain, ingress VIP, storage sizes, replicas, images, bucket names, schedules |
 | `kubernetes/infrastructure/controllers/cert-manager/cloudflare-api-token.sops.yaml` | Cloudflare API token |
+| `kubernetes/infrastructure/services/external-dns/tsig-secret.sops.yaml` | Technitium TSIG secret for ExternalDNS |
 | `kubernetes/infrastructure/controllers/longhorn/longhorn-backup-credentials.sops.yaml` | Longhorn S3 credentials for Garage |
 | `kubernetes/infrastructure/services/garage/rpc-secret.sops.yaml` | Garage inter-node RPC secret |
 | `kubernetes/infrastructure/services/postgres/credentials.sops.yaml` | PostgreSQL superuser, application user, Garage key |
@@ -121,6 +122,8 @@ value is quoted.
 | --- | --- | --- |
 | `cluster_name` | `homelab` | Documentation and labels |
 | `domain` | `example.com` | Wildcard certificate, demo route |
+| `technitium_dns_host` | `10.10.0.53` | ExternalDNS RFC 2136 and AXFR endpoint |
+| `external_dns_tsig_key_name` | `external-dns` | ExternalDNS TSIG key name |
 | `acme_email` | `admin@example.com` | Let's Encrypt account |
 | `acme_server` | Let's Encrypt production URL | ClusterIssuer |
 | `ingress_vip` | `10.10.0.50` | MetalLB pool and Traefik annotation |
@@ -188,6 +191,7 @@ different class.
 | File and Secret | Keys |
 | --- | --- |
 | `cloudflare-api-token` | `api-token` |
+| `external-dns-tsig` | `tsig-secret` |
 | `longhorn-backup-credentials` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_ENDPOINTS`, `AWS_REGION` |
 | `garage-rpc` | `rpcSecret` (64 hex characters) |
 | `postgres-superuser`, `postgres-app` | `username`, `password` |

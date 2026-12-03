@@ -33,6 +33,10 @@ All addresses are examples. Replace them once in the encrypted files.
 - Application ingress: A client resolves a hostname to the ingress VIP.
   MetalLB advertises that address from a worker, Traefik terminates TLS, and the
   router forwards to the Service.
+- DNS for apps: ExternalDNS watches IngressRoutes and writes A records to the
+  Technitium Forwarder zone for `${domain}`. Technitium answers app names
+  locally; names without a local record follow the zone's `this-server`
+  forwarder to public DNS.
 - Certificates: Traefik serves a wildcard certificate held in the
   `traefik` namespace. cert-manager renews it with a DNS-01 challenge through
   the Cloudflare API. No inbound port is needed for validation.
@@ -140,6 +144,17 @@ The `ClusterIssuer` uses the Cloudflare API token from the `cert-manager`
 namespace. The wildcard `Certificate` lists `${domain}` and `*.${domain}`. A
 DNS-01 challenge is required for the wildcard, which is why the Cloudflare
 integration exists.
+
+ExternalDNS watches IngressRoutes through the `traefik-proxy` source. Each
+IngressRoute carries `external-dns.kubernetes.io/target: ${ingress_vip}`
+because the resource has no load balancer status. ExternalDNS stores record
+ownership in TXT records, sends RFC 2136 updates with a TSIG key to the
+Technitium Forwarder zone for `${domain}`, and reads existing records with
+AXFR. Removing an IngressRoute removes its record.
+
+Technitium keeps the zone's `this-server` forwarder, so names without a local
+record still resolve through public DNS. The public Cloudflare zone remains the
+authority for external clients and for the DNS-01 wildcard certificate.
 
 ## Data services
 

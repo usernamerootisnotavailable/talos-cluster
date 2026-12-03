@@ -174,6 +174,30 @@ Traefik's default TLS store points at `cluster-wildcard-tls`. If a router
 specifies its own `tls.secretName`, that certificate wins. Check the
 IngressRoute. For per-host certificates, ensure the Certificate object is Ready.
 
+### ExternalDNS creates no record
+
+```bash
+kubectl -n external-dns get pods
+kubectl -n external-dns logs deploy/external-dns --tail=100
+kubectl -n demo get ingressroute demo -o yaml
+```
+
+The most common cause is a missing `external-dns.kubernetes.io/target`
+annotation. The `traefik-proxy` source has no load balancer status to read and
+skips routes without it.
+
+A `REFUSED` response from Technitium means the TSIG key, security policy, or
+zone update setting does not match. Check the key name, the secret, the
+`*.${domain}` policy row, and that the policy allows `A`, `AAAA`, and `TXT`.
+
+If the log reports an AXFR failure, ExternalDNS cannot read the zone and will
+not apply changes. Check the zone transfer setting and the `external-dns`
+entry in the zone transfer TSIG key list.
+
+ExternalDNS deletes only records it owns through a TXT record. If a WireGuard
+DDNS record disappears, stop and check `txtOwnerId` and the dry-run plan before
+reconciling again.
+
 ## Scheduling and admission
 
 ### MetalLB, Longhorn or Garage pods stay Pending

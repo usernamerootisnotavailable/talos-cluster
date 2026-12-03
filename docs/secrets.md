@@ -134,6 +134,20 @@ make flux-reconcile
 The ClusterIssuer reads the token when it talks to Cloudflare. Existing
 certificates remain valid until renewal.
 
+### ExternalDNS TSIG key
+
+Create a new key in Technitium, update `tsig-secret.sops.yaml`, and add the new
+key name to the zone's dynamic update and zone transfer policies. If the key
+name changes, update `external_dns_tsig_key_name` in the settings Secret too.
+Then reconcile and restart the pod so it reads the new environment:
+
+```bash
+make flux-reconcile
+kubectl -n external-dns rollout restart deploy/external-dns
+```
+
+Remove the old key from Technitium after the new pod has synced.
+
 ### Database passwords
 
 The operators create the initial users from the Secrets. Changing a Secret alone
