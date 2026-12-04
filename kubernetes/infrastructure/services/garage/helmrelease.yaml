@@ -34,7 +34,11 @@ spec:
       consistencyMode: "consistent"
       existingRpcSecret: garage-rpc
       metadataAutoSnapshotInterval: "6h"
-      kubernetesSkipCrd: false
+      # Flux owns the garagenodes CRD (crd-garagenodes.yaml), so Garage must not
+      # create it. A namespaced Role replaces the chart's ClusterRole, which
+      # otherwise grants cluster-wide CRD write to the S3-facing pod.
+      kubernetesSkipCrd: true
+      noClusterRole: true
       rpcBindAddr: "0.0.0.0:3901"
       # The admin API can rewrite the layout and every key. Bind it to the pod
       # loopback so only the garage CLI run through kubectl exec can reach it;

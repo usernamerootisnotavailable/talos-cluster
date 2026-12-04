@@ -89,12 +89,13 @@ operator documentation.
   rejects role labels); `scripts/label-workers.sh` applies it with the admin
   kubeconfig. It runs from `talos-bootstrap.sh` and `talos-apply.sh` when a
   kubeconfig exists.
-- Talos enforces PSA `baseline` by default. `longhorn-system` and
-  `metallb-system` (speaker hostNetwork and `NET_RAW`) are privileged.
-  `garage` and `elasticsearch` are intentionally `baseline`: Garage runs as root
-  only to write the root-owned hostPath, drops all capabilities, and uses a
-  read-only root filesystem; the nginx sidecar is unprivileged. ECK's init
-  containers are unprivileged, and mmap is disabled.
+- Talos enforces PSA `baseline` by default. `longhorn-system`,
+  `metallb-system` (speaker hostNetwork and `NET_RAW`) and `garage` are
+  privileged. `garage` needs `hostPath` for node-local data, and baseline forbids
+  `hostPath`. The containers stay hardened: Garage runs as root only to write
+  the root-owned disk, drops all capabilities, and uses a read-only root
+  filesystem; the nginx sidecar is unprivileged. `elasticsearch` is `baseline`;
+  ECK's init containers are unprivileged, and mmap is disabled.
 - `make garage-init` creates the five backup buckets and imports each client key
   from its Secret. Garage keys are bucket-scoped and there is no IAM or admin
   key. The buckets have no versioning and no Object Lock; backups are mutable,

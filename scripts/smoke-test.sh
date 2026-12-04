@@ -60,15 +60,10 @@ longhorn_nodes_ready() {
 
 admission_labels() {
   local ns
-  for ns in metallb-system longhorn-system; do
+  for ns in metallb-system longhorn-system garage; do
     kubectl get namespace "$ns" --show-labels 2>/dev/null |
       grep -q 'pod-security.kubernetes.io/enforce=privileged' || return 1
   done
-  kubectl get namespace garage >/dev/null 2>&1 || return 1
-  if kubectl get namespace garage --show-labels 2>/dev/null |
-    grep -q 'pod-security.kubernetes.io/enforce=privileged'; then
-    return 1
-  fi
   kubectl get namespace elasticsearch --show-labels 2>/dev/null |
     grep -q 'pod-security.kubernetes.io/enforce=baseline' || return 1
 }

@@ -8,6 +8,7 @@ resources:
   - traefik/helmrelease.yaml
   - external-dns/tsig-secret.sops.yaml
   - external-dns/helmrelease.yaml
+  - garage/crd-garagenodes.yaml
   - garage/nginx-configmap.yaml
   - garage/rpc-secret.sops.yaml
   - garage/helmrelease.yaml

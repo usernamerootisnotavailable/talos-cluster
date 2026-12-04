@@ -14,12 +14,13 @@ command -v openssl >/dev/null 2>&1 || {
 key_file=${SOPS_AGE_KEY_FILE:-"$HOME/.config/sops/age/keys.txt"}
 force=${FORCE:-0}
 
-# The Talos secrets bundle is generated in a private temp directory outside the
-# repository. The encrypted copy is built in a temp directory under talos/ and
-# renamed into place, so an interrupt cannot leave plaintext at the tracked
-# path. Both temp directories are removed on every exit path.
+# Generated secrets are written to private temp locations and renamed into
+# place only after encryption and validation, so an interrupt cannot leave
+# plaintext at a tracked path. All temp locations are removed on every exit.
 plain_dir=""
 secrets_tmp_dir=""
+rpc_plain_dir=""
+rpc_tmp_dir=""
 cleanup() {
   if [[ -n "$plain_dir" ]]; then
     rm -rf "$plain_dir"
@@ -27,8 +28,44 @@ cleanup() {
   if [[ -n "$secrets_tmp_dir" ]]; then
     rm -rf "$secrets_tmp_dir"
   fi
+  if [[ -n "$rpc_plain_dir" ]]; then
+    rm -rf "$rpc_plain_dir"
+  fi
+  if [[ -n "$rpc_tmp_dir" ]]; then
+    rm -rf "$rpc_tmp_dir"
+  fi
 }
 trap cleanup EXIT
+
+# Generate the Garage RPC secret into a private temp directory, encrypt it to a
+# sibling temp file, validate the result, then rename it into place. The value
+# is expanded by the shell, so it never appears in a process argument, and no
+# plaintext ever touches a tracked path.
+encrypt_rpc_secret() {
+  local src=$1 dst=$2 secret template plain output
+  secret=$(openssl rand -hex 32)
+  template=$(<"$src")
+  rpc_plain_dir=$(mktemp -d "${TMPDIR:-/tmp}/garage-rpc.XXXXXX")
+  plain="$rpc_plain_dir/rpc-secret.yaml"
+  printf '%s\n' "${template//REPLACE_WITH_64_HEX_CHARS/$secret}" >"$plain"
+  chmod 600 "$plain"
+  # Ciphertext only; keep it next to the destination so the final mv is atomic.
+  rpc_tmp_dir=$(mktemp -d "$(dirname "$dst")/.rpc-secret.tmp.XXXXXX")
+  output="$rpc_tmp_dir/rpc-secret.sops.yaml"
+  if ! sops --encrypt --input-type yaml --output-type yaml \
+    --filename-override "$dst" --output "$output" "$plain"; then
+    echo "ERROR: failed to encrypt $dst" >&2
+    return 1
+  fi
+  if ! sops --decrypt "$output" >/dev/null 2>&1; then
+    echo "ERROR: encrypted $dst failed validation" >&2
+    return 1
+  fi
+  mv -f "$output" "$dst"
+  rm -rf "$rpc_plain_dir" "$rpc_tmp_dir"
+  rpc_plain_dir=""
+  rpc_tmp_dir=""
+}
 
 mkdir -p "$(dirname "$key_file")"
 chmod 700 "$(dirname "$key_file")" 2>/dev/null || true
@@ -72,6 +109,11 @@ skipped=0
 while IFS= read -r -d '' src; do
   dst="${src%.example.yaml}.sops.yaml"
   if [[ -f "$dst" && "$force" != "1" ]]; then
+    if ! grep -q '^sops:' "$dst"; then
+      echo "ERROR: $dst exists but is not SOPS-encrypted (interrupted run?)." >&2
+      echo "       Remove it and re-run, or rerun with FORCE=1 to regenerate it." >&2
+      exit 1
+    fi
     echo "==> exists, skipping $dst (FORCE=1 to replace)"
     skipped=$((skipped + 1))
     continue
@@ -79,10 +121,14 @@ while IFS= read -r -d '' src; do
   if [[ "$dst" == *"/garage/rpc-secret.sops.yaml" ]]; then
     # A node-visible placeholder would let Garage bind nodes with a known
     # secret; generate a fresh 32-byte value on first creation.
-    sed "s|REPLACE_WITH_64_HEX_CHARS|$(openssl rand -hex 32)|" "$src" >"$dst"
-  else
-    cp "$src" "$dst"
+    if ! encrypt_rpc_secret "$src" "$dst"; then
+      exit 1
+    fi
+    echo "==> encrypted $dst"
+    encrypted=$((encrypted + 1))
+    continue
   fi
+  cp "$src" "$dst"
   if ! sops --encrypt --in-place "$dst"; then
     rm -f "$dst"
     echo "ERROR: failed to encrypt $dst; plaintext copy removed" >&2

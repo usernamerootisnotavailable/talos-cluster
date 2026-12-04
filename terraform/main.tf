@@ -116,7 +116,9 @@ resource "proxmox_virtual_environment_vm" "this" {
 }
 
 resource "local_file" "cluster_env" {
-  filename = "${local.build_dir}/talos/cluster.env"
+  filename             = "${local.build_dir}/talos/cluster.env"
+  file_permission      = "0600"
+  directory_permission = "0700"
   content = join("\n", [
     "CLUSTER_NAME=${local.talos.cluster_name}",
     "CLUSTER_ENDPOINT=${local.api_endpoint}",
@@ -143,7 +145,9 @@ resource "local_file" "cluster_env" {
 resource "local_file" "node_env" {
   for_each = local.node_map
 
-  filename = "${local.build_dir}/talos/inventory/${each.key}.env"
+  filename             = "${local.build_dir}/talos/inventory/${each.key}.env"
+  file_permission      = "0600"
+  directory_permission = "0700"
   content = join("\n", [
     "NODE_NAME=${each.value.name}",
     "NODE_ROLE=${each.value.role}",

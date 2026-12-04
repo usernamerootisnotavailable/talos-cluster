@@ -230,18 +230,20 @@ kubectl get namespace <name> --show-labels
 kubectl -n <name> get events
 ```
 
-Talos enforces the `baseline` profile by default. Two namespaces must enforce
+Talos enforces the `baseline` profile by default. Three namespaces must enforce
 `privileged`:
 
 - `longhorn-system` for Longhorn's privileged components.
 - `metallb-system` because the speaker uses host networking and adds `NET_RAW`.
+- `garage` because Garage writes its node-local metadata and data through
+  `hostPath` volumes, and baseline forbids `hostPath`. The containers stay
+  hardened: Garage drops all capabilities and uses a read-only root filesystem,
+  and the nginx sidecar runs unprivileged.
 
-`garage` and `elasticsearch` stay at `baseline`. The Garage container runs as
-root to write the root-owned hostPath, but it drops all capabilities and has a
-read-only root filesystem, and the nginx sidecar runs unprivileged. ECK's
-prepare-fs and keystore init containers do not need privileged admission, and the
-Elasticsearch resource disables mmap. If you enable mmap with a privileged sysctl
-init container, switch the namespace to privileged.
+`elasticsearch` stays at `baseline`. ECK's prepare-fs and keystore init
+containers do not need privileged admission, and the Elasticsearch resource
+disables mmap. If you enable mmap with a privileged sysctl init container,
+switch the namespace to privileged.
 
 The namespace manifests in `infrastructure/controllers/namespaces.yaml` set
 these labels. If a namespace was created manually, label it or delete it and let

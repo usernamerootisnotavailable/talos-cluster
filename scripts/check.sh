@@ -39,7 +39,7 @@ namespace_enforces() {
   ' kubernetes/infrastructure/controllers/namespaces.yaml
 }
 
-for ns in metallb-system longhorn-system; do
+for ns in metallb-system longhorn-system garage; do
   if namespace_enforces "$ns" privileged; then
     pass "namespace $ns enforces privileged"
   else
