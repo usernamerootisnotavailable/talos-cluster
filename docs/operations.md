@@ -246,16 +246,15 @@ To grow the Longhorn disk:
 Test this on a non-production cluster first. Proxmox can grow a disk, but
 shrinking is not supported.
 
-The worker disk mount kept the old `seaweedfs` name. Garage uses
-`/var/mnt/seaweedfs/garage` on each worker. `garage_capacity` is the capacity the
-layout advertises per node, 450G by default on the 500 GB disk. With
+Garage uses `/var/mnt/garage` on each worker. `garage_capacity` is the capacity
+the layout advertises per node, 450G by default on the 500 GB disk. With
 replication factor 3, every object is on all three nodes, so the effective
 capacity is about one node's capacity, not three times it. Garage refuses writes
-when a node's disk fills; keep headroom for metadata and the old tree.
+when a node's disk fills; keep headroom for metadata and snapshots.
 
 To grow Garage storage:
 
-1. Increase `worker.seaweedfs_disk_gb` or the per-node override and run
+1. Increase `worker.garage_disk_gb` or the per-node override and run
    `make tf-apply` to grow the Proxmox disk.
 2. Grow the Talos user volume and the filesystem, as in the Longhorn procedure
    above.

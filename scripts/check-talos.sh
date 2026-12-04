@@ -38,7 +38,7 @@ KUBERNETES_VERSION=1.37.1
 INSTALLER_IMAGE=factory.talos.dev/metal-installer/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef:v1.14.7
 INSTALL_DISK=/dev/sda
 LONGHORN_SERIAL=talos-longhorn
-SEAWEEDFS_SERIAL=talos-seaweedfs
+GARAGE_SERIAL=talos-garage
 CONTROLPLANE_COUNT=1
 WORKER_COUNT=1
 EOF
@@ -68,7 +68,7 @@ controlplane_config="$BUILD_DIR/talos/cp-1.yaml"
 
 grep -q 'kind: UserVolumeConfig' "$worker_config"
 grep -q 'disk.symlinks.exists(p, p.endsWith("talos-longhorn"))' "$worker_config"
-grep -q 'disk.symlinks.exists(p, p.endsWith("talos-seaweedfs"))' "$worker_config"
+grep -q 'disk.symlinks.exists(p, p.endsWith("talos-garage"))' "$worker_config"
 grep -q 'kind: KubeNetworkConfig' "$worker_config"
 grep -q 'kind: Layer2VIPConfig' "$controlplane_config"
 ! grep -q 'kind: UserVolumeConfig' "$controlplane_config"

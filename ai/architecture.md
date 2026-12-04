@@ -69,11 +69,9 @@ namespace; the DNS server is outside the cluster.
 
 - API VIP and ingress VIP are not node addresses and are outside DHCP.
 - Every worker has `scsi0` OS, `scsi1` Longhorn, `scsi2` Garage. The Talos
-  selectors match the Proxmox disk serials (`talos-longhorn`, `talos-seaweedfs`)
+  selectors match the Proxmox disk serials (`talos-longhorn`, `talos-garage`)
   through the `/dev/disk/by-id` symlink, not `/dev/sd*`.
-- Talos user volumes are `longhorn` and `seaweedfs`, mounted under `/var/mnt`.
-  The `seaweedfs` name is historical; Garage writes under
-  `/var/mnt/seaweedfs/garage`.
+- Talos user volumes are `longhorn` and `garage`, mounted under `/var/mnt`.
 - Worker role labels are applied by `scripts/label-workers.sh` with the admin
   kubeconfig, not by `KubeNodeConfig`. NodeRestriction rejects
   `node-role.kubernetes.io/*` from the kubelet identity. `talos-bootstrap.sh`

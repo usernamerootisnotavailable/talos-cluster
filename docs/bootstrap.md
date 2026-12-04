@@ -47,7 +47,7 @@ Minimum changes:
 - Domain, ACME email, ingress VIP, S3 VIP, and the `s3_endpoint` and
   `s3_endpoint_hostport` values that match the domain.
 - `garage_capacity`, the per-node capacity used by `make garage-init`. The
-  default 450G leaves room for metadata and the old tree on the 500 GB disk.
+  default 450G leaves room for metadata and snapshots on the 500 GB disk.
 - All passwords and the five S3 client keys. A Garage access key ID starts with
   `GK` followed by 24 hex characters; the secret can be 64 hex characters.
   Generate a pair with:
@@ -110,7 +110,7 @@ talosctl --insecure -n <worker-dhcp-ip> get disks -o yaml | grep -A5 symlinks
 ```
 
 Each data disk should list a `/dev/disk/by-id/...` symlink ending in
-`talos-longhorn` or `talos-seaweedfs`. If they are missing, the Proxmox disk has no
+`talos-longhorn` or `talos-garage`. If they are missing, the Proxmox disk has no
 serial or the VM has not been power-cycled since it was added; the volume
 selectors will not match.
 

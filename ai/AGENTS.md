@@ -62,10 +62,9 @@ operator documentation.
   `ResolverConfig`. `talosctl gen config` emits most of them; patches add the
   rest.
 - Worker disks are `scsi1`/`scsi2` with the Proxmox serials `talos-longhorn`
-  and `talos-seaweedfs`. `UserVolumeConfig` matches those serials through the
+  and `talos-garage`. `UserVolumeConfig` matches those serials through the
   `/dev/disk/by-id` symlink and mounts the volumes at `/var/mnt/longhorn` and
-  `/var/mnt/seaweedfs`. The second name is historical; Garage writes under
-  `/var/mnt/seaweedfs/garage`.
+  `/var/mnt/garage`. Garage writes under `/var/mnt/garage`.
 - `machine.kubelet.extraMounts` is still used for the two host paths. It is
   deprecated but accepted by Talos 1.14.
 - Longhorn runs only on workers, uses `defaultDataPath=/var/mnt/longhorn`, and
@@ -80,7 +79,7 @@ operator documentation.
   five client keys from their Secrets. The cluster uses
   `replication_factor = 3` and `consistency_mode = consistent`, so the write
   quorum is two and one worker can be lost without stopping writes. Data and
-  metadata live under `/var/mnt/seaweedfs/garage/{data,meta}`; metadata is
+  metadata live under `/var/mnt/garage/{data,meta}`; metadata is
   snapshotted every 6 hours. An nginx-unprivileged sidecar terminates TLS on
   8443 with the `garage-s3-tls` Secret and proxies to `127.0.0.1:3900`. The
   admin API binds to 127.0.0.1 and has no Service.

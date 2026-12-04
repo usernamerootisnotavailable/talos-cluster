@@ -9,9 +9,8 @@ Proxmox VE
 └── worker-1..3  Talos worker          6 vCPU / 24 GiB / 40 GB scsi0
                                           100 GB scsi1, serial talos-longhorn
                                             -> /var/mnt/longhorn
-                                          500 GB scsi2, serial talos-seaweedfs
-                                            -> /var/mnt/seaweedfs
-                                            -> /var/mnt/seaweedfs/garage
+                                          500 GB scsi2, serial talos-garage
+                                            -> /var/mnt/garage
 
 Management network (bridge + optional VLAN)
   node addresses   configured in config/infrastructure.sops.yaml
@@ -63,20 +62,19 @@ All addresses are examples. Replace them once in the encrypted files.
 | --- | --- | --- | --- |
 | 40 GB OS disk | `/dev/sda` | Talos install target | Talos, etcd, kubelet, container images |
 | 100 GB data disk | by-id symlink for serial `talos-longhorn` | `/var/mnt/longhorn` | Longhorn default disk; one replica for DB volumes, three for app volumes |
-| 500 GB data disk | by-id symlink for serial `talos-seaweedfs` | `/var/mnt/seaweedfs` | Garage data and metadata under `/var/mnt/seaweedfs/garage` |
+| 500 GB data disk | by-id symlink for serial `talos-garage` | `/var/mnt/garage` | Garage data and metadata (`data/`, `meta/`) |
 
 Talos `UserVolumeConfig` documents create the two data partitions. The selectors
-match `longhorn_serial` and `seaweedfs_serial` against the `/dev/disk/by-id`
+match `longhorn_serial` and `garage_serial` against the `/dev/disk/by-id`
 symlinks rather than device names, so adding or reordering disks cannot swap the
 volumes. The worker patch also bind-mounts both paths into the kubelet so
 hostPath volumes resolve.
 
-The 500 GB mount path, the Talos volume name and the Proxmox serial still use
-the `seaweedfs` name from the previous object store. Garage writes only under
-`/var/mnt/seaweedfs/garage`, so the old tree stays untouched until it is
-removed. Renaming the mount is a maintenance-window change: it touches the
-Talos user volume, the machine config and the Proxmox disk serial at the same
-time.
+The 500 GB mount path, the Talos volume name and the Proxmox serial all use the
+`garage` name. Renaming them on a running cluster is a maintenance-window
+change: it touches the Talos user volume, the machine config and the Proxmox
+disk serial at the same time. On a new cluster, set the names before the first
+`make tf-apply`.
 
 Longhorn points `defaultDataPath` at `/var/mnt/longhorn`, and its default disk
 reservation is set to zero because the disk is dedicated.
@@ -94,7 +92,7 @@ Garage runs as a DaemonSet with one pod on each worker, three pods in total.
 Each pod is a separate Garage node. `make garage-init` sorts the pods by node
 name, assigns each one its own zone (`z1`, `z2`, `z3`), and applies a layout with
 `garage_capacity` per node. The default capacity is 450G, which leaves room for
-metadata and the old tree on the 500 GB disk.
+metadata and snapshots on the 500 GB disk.
 
 The cluster uses `replication_factor = 3` with `consistency_mode = consistent`.
 Every object has three copies on three zones, the write quorum is two, and the
@@ -103,7 +101,7 @@ stay available. With two workers lost, one copy remains and there is no write
 quorum, so S3 is unavailable until a second node returns or is replaced.
 
 Garage has no separate metadata service. Each node keeps its metadata under
-`/var/mnt/seaweedfs/garage/meta` and snapshots it every 6 hours. If one node's
+`/var/mnt/garage/meta` and snapshots it every 6 hours. If one node's
 metadata is lost, the node rebuilds it from the other two. The chart creates no
 admin Service, and the admin API binds to `127.0.0.1` inside each pod, so only
 the garage CLI run through `kubectl exec` can reach it.
@@ -280,8 +278,8 @@ and proxies to `127.0.0.1:3900`. This keeps the dedicated S3 VIP, avoids a
 decryption hop on the cluster network, and reuses cert-manager.
 
 S3 credentials are per client. Each backup client has its own key, scoped to its
-own bucket by `make garage-init`. The client Secret is the source of truth, and
-the keys keep their existing values across the migration.
+own bucket by `make garage-init`. The client Secret is the source of truth; the
+keys are imported once and keep their values across re-runs.
 
 ECK without StackConfigPolicy. Snapshot lifecycle policies through
 `StackConfigPolicy` require an Enterprise license. The CronJob uses the public

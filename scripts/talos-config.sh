@@ -45,7 +45,7 @@ render() {
   local src=$1 dst=$2 content var
   content=$(<"$src")
   for var in DNS_DOMAIN POD_CIDR SERVICE_CIDR NAMESERVERS_YAML API_VIP INTERFACE \
-    NODE_NAME NODE_IP PREFIX_LENGTH GATEWAY LONGHORN_SERIAL SEAWEEDFS_SERIAL; do
+    NODE_NAME NODE_IP PREFIX_LENGTH GATEWAY LONGHORN_SERIAL GARAGE_SERIAL; do
     content=${content//\$\{$var\}/${!var-}}
   done
   printf '%s\n' "$content" >"$dst"
