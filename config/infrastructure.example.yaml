@@ -45,7 +45,7 @@ talos:
   # user volume by matching the serial against the /dev/disk/by-id symlink, so
   # the SCSI order does not matter. 1-20 characters; keep them unique.
   longhorn_serial: talos-longhorn
-  seaweedfs_serial: talos-seaweedfs
+  garage_serial: talos-garage
   # Leave empty to auto-detect the management interface through the Talos
   # maintenance API. Set it (for example eth0) if discovery fails.
   interface: ""
@@ -60,7 +60,7 @@ vm_defaults:
     memory_mib: 24576
     os_disk_gb: 40
     longhorn_disk_gb: 100
-    seaweedfs_disk_gb: 500
+    garage_disk_gb: 500
 
 controlplanes:
   - name: cp-1

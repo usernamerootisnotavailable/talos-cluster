@@ -26,8 +26,8 @@ stringData:
   s3_endpoint: https://s3.example.com
   s3_endpoint_hostport: s3.example.com:443
   s3_region: us-east-1
-  # Capacity per Garage node for the layout. The 500G worker disk also holds
-  # metadata and the old SeaweedFS tree until it is removed.
+  # Capacity per Garage node for the layout. Keep it below the real free space
+  # on the 500G worker disk; Garage also stores metadata and snapshots there.
   garage_capacity: 450G
   # MetalLB address for the S3 endpoint and the management network that may
   # reach it. The same network must resolve s3.${domain} through Technitium.

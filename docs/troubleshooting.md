@@ -424,8 +424,8 @@ kubectl -n garage get certificate garage-s3 -o jsonpath='{.spec.dnsNames}'
 
 ### Garage cannot write to the host path
 
-The Talos worker patch must mount the disk at `/var/mnt/seaweedfs`, and Garage
-writes under `/var/mnt/seaweedfs/garage`. If the mount is missing, re-apply the
+The Talos worker patch must mount the disk at `/var/mnt/garage`, and Garage
+writes under that path. If the mount is missing, re-apply the
 worker machine config and reboot the node.
 
 ```bash
@@ -434,8 +434,7 @@ kubectl -n garage logs ds/garage -c garage
 ```
 
 Also check that `garage_capacity` leaves room on the disk. Garage stops accepting
-writes when a node's data directory fills, and the old tree still occupies space
-until it is removed.
+writes when a node's data directory fills.
 
 ### `make s3-check` fails
 

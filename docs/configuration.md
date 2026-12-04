@@ -67,7 +67,7 @@ SOPS decryption.
 | `nameservers` | `[10.10.0.53, 1.1.1.1]` | Resolvers pushed into the machine config and CoreDNS. The first must be Technitium so pods resolve the app and S3 names |
 | `install_disk` | `/dev/sda` | Talos installation disk |
 | `longhorn_serial` | `talos-longhorn` | Proxmox serial of the worker disk for the Longhorn user volume |
-| `seaweedfs_serial` | `talos-seaweedfs` | Proxmox serial of the worker disk for the Garage user volume |
+| `garage_serial` | `talos-garage` | Proxmox serial of the worker disk for the Garage user volume |
 | `interface` | `""` | Management interface name. Empty means discover it through the maintenance API |
 
 Terraform sets the two serials on the worker data disks (`scsi1` and `scsi2`).
@@ -77,11 +77,11 @@ characters from letters, digits, `.`, `_` or `-`, and make the two values
 differ.
 
 Changing a serial later needs `make tf-apply`, a worker reboot, then
-`make talos-config` and applying the regenerated machine configs. The
-`seaweedfs` names are historical: they predate the current Garage object store
-and stay in place because changing them changes the Talos volume identity and
-the Proxmox disk serial. `docs/troubleshooting.md` shows how to check the
-symlinks.
+`make talos-config` and applying the regenerated machine configs. Renaming the
+serial or the volume path on a running cluster is a maintenance-window change
+because it changes the Talos volume identity and the Proxmox disk serial. On a
+new cluster, set the names before the first `make tf-apply`.
+`docs/troubleshooting.md` shows how to check the symlinks.
 
 ### `vm_defaults`
 
@@ -94,7 +94,7 @@ symlinks.
 | `worker.memory_mib` | `24576` |
 | `worker.os_disk_gb` | `40` |
 | `worker.longhorn_disk_gb` | `100` |
-| `worker.seaweedfs_disk_gb` | `500` |
+| `worker.garage_disk_gb` | `500` |
 
 ### `controlplanes` and `workers`
 
@@ -108,7 +108,7 @@ Each list entry has:
 | `mac` | no | Fixed MAC address. Empty lets Proxmox assign one |
 | `proxmox_node` | no | Override `proxmox.node_name` for this VM |
 | `cores`, `memory_mib`, `os_disk_gb` | no | Per-node override of the defaults |
-| `longhorn_disk_gb`, `seaweedfs_disk_gb` | no | Worker-only disk size overrides. The Garage disk keeps the `seaweedfs` name |
+| `longhorn_disk_gb`, `garage_disk_gb` | no | Worker-only disk size overrides |
 
 Adding or removing entries changes the node count. The scripts generate one
 machine configuration per entry.
@@ -190,9 +190,9 @@ PVCs exist does not move the existing volumes; recreate the PVC to use a
 different class.
 
 Garage does not use Longhorn. Each worker's 500 GB disk holds Garage data and
-metadata under `/var/mnt/seaweedfs/garage`. `garage_capacity` is the per-node
+metadata under `/var/mnt/garage`. `garage_capacity` is the per-node
 capacity advertised in the Garage layout; the default 450G leaves headroom for
-metadata and the old tree. With replication factor 3 every object is stored on
+metadata and snapshots. With replication factor 3 every object is stored on
 all three workers, so the usable capacity is roughly the per-node value, not
 three times it. Keep `garage_capacity` below the real free space; Garage stops
 accepting writes when a node's disk fills.
