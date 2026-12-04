@@ -19,9 +19,11 @@ Garage RPC secret with `openssl rand -hex 32`, and generates
 `talos/secrets.sops.yaml`. It prints the location of the age key. Move a copy of
 that key to your password manager now.
 
-Expected output ends with the list of encrypted files and four next steps. If
-`.sops.yaml` still points at the placeholder recipient, the script stops with an
-error instead of encrypting.
+Expected output lists each encrypted file, the encrypted and skipped counts, and
+four next steps. The script replaces the placeholder recipient in `.sops.yaml`
+with your age public key. If the key file's recipient is not listed in
+`.sops.yaml`, it stops and asks you to update the recipients instead of
+encrypting with the wrong key.
 
 ## 2. Fill in the encrypted configuration
 
@@ -32,6 +34,7 @@ on save.
 make secrets-edit FILE=config/infrastructure.sops.yaml
 make secrets-edit FILE=config/gitops/settings.sops.yaml
 make secrets-edit FILE=kubernetes/infrastructure/controllers/cert-manager/cloudflare-api-token.sops.yaml
+make secrets-edit FILE=kubernetes/infrastructure/services/external-dns/tsig-secret.sops.yaml
 make secrets-edit FILE=kubernetes/infrastructure/controllers/longhorn/longhorn-backup-credentials.sops.yaml
 make secrets-edit FILE=kubernetes/infrastructure/services/postgres/credentials.sops.yaml
 make secrets-edit FILE=kubernetes/infrastructure/services/mariadb/credentials.sops.yaml
@@ -46,6 +49,8 @@ Minimum changes:
   outside the DHCP range.
 - Domain, ACME email, ingress VIP, S3 VIP, and the `s3_endpoint` and
   `s3_endpoint_hostport` values that match the domain.
+- The Technitium TSIG secret. It must match the key name and HMAC secret you
+  created in the [Technitium DNS policy](prerequisites.md#dns).
 - `garage_capacity`, the per-node capacity used by `make garage-init`. The
   default 450G leaves room for metadata and snapshots on the 500 GB disk.
 - All passwords and the five S3 client keys. A Garage access key ID starts with

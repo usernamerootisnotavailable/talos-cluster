@@ -50,22 +50,26 @@ All sizes, counts, address ranges and names are parameters. See
 ## Layout
 
 ```
-config/            encrypted user config (Proxmox/Talos topology, GitOps settings)
+config/            Proxmox/Talos topology and GitOps settings
+  gitops/          settings Secret applied by the cluster-settings Kustomization
 terraform/         OpenTofu definitions for the six VMs
 talos/             Image Factory schematic and machine config patch templates
 scripts/           bootstrap, secret, validation and Garage helpers
 kubernetes/        Flux entrypoint plus controllers, services and demo app
 docs/              operator documentation
 ai/                instructions and context for AI agents
+build/             generated output, git-ignored (inventory, configs, kubeconfig)
 ```
 
 ## Quick start
 
 1. Read [docs/prerequisites.md](docs/prerequisites.md) and collect the Proxmox,
-   Cloudflare and GitHub credentials.
-2. Run `make secrets-init`, then edit every generated `*.sops.yaml` file with
-   `make secrets-edit FILE=...`. The five S3 client Secrets keep the key values
-   that `make garage-init` imports later.
+   Cloudflare, Technitium and GitHub credentials.
+2. Run `make secrets-init`, then edit the generated configuration and credential
+   files with `make secrets-edit FILE=...`. This includes
+   `config/gitops/settings.sops.yaml` and the ExternalDNS TSIG secret; the full
+   list is in [docs/bootstrap.md](docs/bootstrap.md). The five S3 client Secrets
+   keep the key values that `make garage-init` imports later.
 3. Run `make schematic` to register the Talos image extensions and store the
    schematic ID.
 4. Run `make tf-init` and `make tf-apply` to create the VMs.

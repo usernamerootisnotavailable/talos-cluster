@@ -5,10 +5,14 @@ age private key never does.
 
 ## How the files are encrypted
 
-`.sops.yaml` has two rules:
+`.sops.yaml` has three rules, evaluated in order:
 
-- `config/**` and `talos/**` are plain configuration documents, so every scalar
-  value is encrypted.
+- `config/gitops/*.sops.yaml` holds the settings Secret, a Kubernetes manifest,
+  so only `data` and `stringData` are encrypted. Kustomize can still read `kind`
+  and `metadata`, and Flux decrypts the values when it applies the file.
+- `config/*.sops.yaml` and `talos/*.sops.yaml` are plain configuration
+  documents, so every value is encrypted. The `config/gitops` rule comes first,
+  so the settings Secret is encrypted as a manifest instead.
 - All other `*.sops.yaml` files are Kubernetes manifests, so only `data` and
   `stringData` are encrypted. That keeps object names and namespaces readable in
   diffs.

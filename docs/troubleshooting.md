@@ -72,6 +72,22 @@ If the cluster was rebuilt from a new secrets bundle, the old kubeconfig and
 talosconfig are invalid. Regenerate both with `make talos-config` and
 `make kubeconfig`.
 
+### `make secrets-init` says the settings Secret moved
+
+The GitOps settings Secret now lives in `config/gitops/`. On a clone from before
+that move, the encrypted file is still under
+`kubernetes/clusters/main/settings/`. Move it before rerunning the script:
+
+```bash
+mkdir -p config/gitops
+git mv kubernetes/clusters/main/settings/settings.sops.yaml \
+  config/gitops/settings.sops.yaml
+make secrets-init
+```
+
+The `cluster-settings` Kustomization now reconciles `./config/gitops`, so the old
+path is never applied.
+
 ## Flux
 
 ### Kustomization reports a decryption error
