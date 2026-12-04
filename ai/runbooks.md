@@ -16,7 +16,7 @@ make check-talos
 
 `make check` runs all of the above plus the placeholder check. It does not need
 an age key: when there is no decryptable `settings.sops.yaml`, it uses
-`settings.example.yaml`. CI runs the same checks with ShellCheck.
+`settings.sops.yaml.example`. CI runs the same checks with ShellCheck.
 
 ## Offline Talos render test
 
@@ -37,7 +37,7 @@ document kind on workers). Use the render script as the CI gate.
 
 ## Add a Kubernetes Secret
 
-1. Create `path/name.example.yaml` with `stringData` placeholders.
+1. Create `path/name.sops.yaml.example` with `stringData` placeholders.
 2. `make secrets-init` encrypts it to `path/name.sops.yaml`.
 3. Add `name.sops.yaml` to the component `kustomization.yaml`.
 4. If the value must be substituted into other manifests, add a key to the

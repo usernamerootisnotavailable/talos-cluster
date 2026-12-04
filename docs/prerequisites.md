@@ -22,7 +22,7 @@ need Proxmox access.
 
 - Proxmox VE 8 or 9 with API access enabled.
 - One or more cluster nodes that can run the six VMs. Each node needs enough
-  memory and cores for the sizes in `config/infrastructure.example.yaml`.
+  memory and cores for the sizes in `config/infrastructure.sops.yaml.example`.
 - All three workers are needed for Garage. The object store keeps three copies
   with replication factor 3, one zone per worker, and loses quorum if two
   workers are unavailable.

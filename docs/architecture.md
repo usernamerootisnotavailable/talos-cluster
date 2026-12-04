@@ -154,7 +154,7 @@ Flux is installed with `flux bootstrap github`. It reconciles four
 Kustomizations in order:
 
 ```
-cluster-settings   Secret/cluster-settings from settings.sops.yaml
+cluster-settings   Secret/cluster-settings from config/gitops/settings.sops.yaml
        |
 infra-controllers  namespaces, HelmRepositories, MetalLB, cert-manager,
        |           Longhorn, CNPG, Barman plugin, MariaDB operator, ECK,

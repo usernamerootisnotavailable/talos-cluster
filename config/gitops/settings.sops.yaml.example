@@ -1,8 +1,8 @@
 # Template for the GitOps settings Secret.
 #
-# `make secrets-init` encrypts this file to settings.sops.yaml. Flux decrypts
-# that Secret and uses its values for ${placeholder} substitution in the
-# manifests under kubernetes/.
+# `make secrets-init` encrypts this file to config/gitops/settings.sops.yaml.
+# Flux decrypts that Secret and uses its values for ${placeholder} substitution
+# in the manifests under kubernetes/.
 #
 # Every key below is required. See docs/configuration.md.
 apiVersion: v1

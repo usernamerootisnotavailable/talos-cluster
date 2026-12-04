@@ -1,7 +1,7 @@
 # Configuration reference
 
 Every environment-specific value lives in a SOPS-encrypted file. The tracked
-`*.example.yaml` files show the shape with placeholders. Do not edit the examples
+`*.sops.yaml.example` files show the shape with placeholders. Do not edit the examples
 with real values; edit the encrypted copies.
 
 `make secrets-edit FILE=<path>` opens the decrypted file in `$EDITOR` and
@@ -12,7 +12,7 @@ re-encrypts it on save.
 | File | Owns |
 | --- | --- |
 | `config/infrastructure.sops.yaml` | Proxmox endpoint and token, VM topology, addresses, Talos and Kubernetes versions, disk serials |
-| `kubernetes/clusters/main/settings/settings.sops.yaml` | GitOps settings: domain, ingress VIP, storage sizes, replicas, images, bucket names, schedules |
+| `config/gitops/settings.sops.yaml` | GitOps settings: domain, ingress VIP, storage sizes, replicas, images, bucket names, schedules |
 | `kubernetes/infrastructure/controllers/cert-manager/cloudflare-api-token.sops.yaml` | Cloudflare API token |
 | `kubernetes/infrastructure/services/external-dns/tsig-secret.sops.yaml` | Technitium TSIG secret for ExternalDNS |
 | `kubernetes/infrastructure/controllers/longhorn/longhorn-backup-credentials.sops.yaml` | Longhorn S3 credentials for Garage |
@@ -24,7 +24,8 @@ re-encrypts it on save.
 | `talos/secrets.sops.yaml` | Talos PKI, tokens and cluster secrets bundle |
 
 `config/infrastructure.sops.yaml` is consumed by `scripts/tofu.sh` under
-`sops exec-file`. The GitOps settings file is consumed by Flux after the
+`sops exec-file`. `config/gitops/settings.sops.yaml` is a Kubernetes Secret
+manifest applied by the `cluster-settings` Flux Kustomization after the
 `sops-age` Secret is created. The per-service files are applied by Flux with
 SOPS decryption.
 
@@ -171,7 +172,7 @@ value is quoted.
 
 `make check` fails when a `${placeholder}` in a Kubernetes manifest has no
 matching key in the settings Secret. Without a decryptable encrypted file it
-uses `settings.example.yaml`, so the check also works in CI.
+uses `settings.sops.yaml.example`, so the check also works in CI.
 
 ### Storage budget
 

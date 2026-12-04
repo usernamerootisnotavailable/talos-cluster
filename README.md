@@ -50,7 +50,7 @@ All sizes, counts, address ranges and names are parameters. See
 ## Layout
 
 ```
-config/            encrypted infrastructure input (Proxmox and Talos topology)
+config/            encrypted user config (Proxmox/Talos topology, GitOps settings)
 terraform/         OpenTofu definitions for the six VMs
 talos/             Image Factory schematic and machine config patch templates
 scripts/           bootstrap, secret, validation and Garage helpers

@@ -24,7 +24,7 @@ Conventions used in these documents:
 
 - Commands run from the repository root unless stated otherwise.
 - `<angle brackets>` mark values you supply.
-- Example addresses and names come from `*.example.yaml`. Your encrypted files
+- Example addresses and names come from `*.sops.yaml.example`. Your encrypted files
   will contain different values.
 - `$KUBECONFIG` refers to `build/kubeconfig` unless you exported another path.
 - The default toolchain is OpenTofu. If you use Terraform, add

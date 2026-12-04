@@ -16,14 +16,13 @@ command -v "$KUBECTL" >/dev/null 2>&1 || {
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-cp -a kubernetes "$tmp/kubernetes"
+cp -a kubernetes config "$tmp/"
 
 while IFS= read -r -d '' src; do
-  rel=${src#kubernetes/}
-  dst="$tmp/kubernetes/${rel%.example.yaml}.sops.yaml"
+  dst="$tmp/${src%.example}"
   mkdir -p "$(dirname "$dst")"
   cp "$src" "$dst"
-done < <(find kubernetes -type f -name '*.example.yaml' -print0)
+done < <(find kubernetes config -type f -name '*.sops.yaml.example' -print0)
 
 # The clusters/main kustomization references the Flux bootstrap directory,
 # which only exists after 'flux bootstrap'. A stub is enough for a build.
@@ -36,7 +35,7 @@ EOF
 
 for dir in \
   kubernetes/clusters/main \
-  kubernetes/clusters/main/settings \
+  config/gitops \
   kubernetes/infrastructure/controllers \
   kubernetes/infrastructure/services \
   kubernetes/apps; do

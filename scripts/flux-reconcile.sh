@@ -2,7 +2,7 @@
 # Reconcile the Flux Kustomizations in dependency order.
 #
 # Flux does not automatically re-run dependents when a substituted Secret
-# changes, so run this after editing settings.sops.yaml.
+# changes, so run this after editing config/gitops/settings.sops.yaml.
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)

@@ -13,7 +13,7 @@ age private key never does.
   `stringData` are encrypted. That keeps object names and namespaces readable in
   diffs.
 
-`make secrets-init` encrypts each `*.example.yaml` to the matching
+`make secrets-init` encrypts each `*.sops.yaml.example` to the matching
 `*.sops.yaml`. It skips files that already exist unless you pass `FORCE=1`.
 It also generates the Talos secrets bundle with `talosctl gen secrets` and
 encrypts it, and it generates the Garage RPC secret with `openssl rand -hex 32`
@@ -31,10 +31,10 @@ identity.
 
 ```bash
 # Edit in place
-make secrets-edit FILE=kubernetes/clusters/main/settings/settings.sops.yaml
+make secrets-edit FILE=config/gitops/settings.sops.yaml
 
 # Decrypt to stdout
-sops -d kubernetes/clusters/main/settings/settings.sops.yaml
+sops -d config/gitops/settings.sops.yaml
 
 # Decrypt into a command without writing a file
 sops exec-file config/infrastructure.sops.yaml 'scripts/tofu.sh plan {}'
@@ -68,7 +68,7 @@ kubectl -n flux-system logs deploy/kustomize-controller | grep -i sops
 
 ## Adding a new encrypted file
 
-1. Create `path/name.example.yaml` with placeholder values.
+1. Create `path/name.sops.yaml.example` with placeholder values.
 2. Run `make secrets-init`. It encrypts the new example to
    `path/name.sops.yaml`.
 3. Add `name.sops.yaml` to the relevant `kustomization.yaml`.
@@ -242,13 +242,13 @@ from the cluster.
 - The age private key (`keys.txt`, `*.agekey`).
 - `build/kubeconfig`, `build/talosconfig`, and any other admin credential.
 - Decrypted files, temporary files, and OpenTofu state.
-- Real values in `*.example.yaml`. Those files are placeholders.
+- Real values in `*.sops.yaml.example`. Those files are placeholders.
 
 `.gitignore` covers the generated paths. Check with:
 
 ```bash
 git status --ignored
-git grep -nE 'REPLACE_WITH|BEGIN (RSA|EC|OPENSSH) PRIVATE KEY' -- . ':!*.example.yaml'
+git grep -nE 'REPLACE_WITH|BEGIN (RSA|EC|OPENSSH) PRIVATE KEY' -- . ':!*.example'
 ```
 
 The second command should return only the intentional placeholders inside
