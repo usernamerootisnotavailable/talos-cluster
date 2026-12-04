@@ -16,7 +16,7 @@ Nothing is published through Traefik unless you add an Ingress or IngressRoute.
 | Valkey write and read | `valkey-haproxy.valkey.svc.cluster.local:6379` | HAProxy tracks the current master |
 | Valkey read replicas | `valkey-read.valkey.svc.cluster.local:6379` | Read-only |
 | Valkey Sentinel | `valkey-sentinel.valkey.svc.cluster.local:26379` | For Sentinel-aware clients |
-| Garage S3 | `https://s3.${domain}` | TLS, path-style S3, region `us-east-1` |
+| Garage S3 | `https://s3.${domain}` | TLS, path-style S3, region `${s3_region}` |
 
 Service names depend on the release names in the manifests. If a name does not
 resolve, list the Services in the namespace:
@@ -176,7 +176,7 @@ chart values.
 ## Garage S3
 
 Garage is the S3 endpoint for backups and for the future Ente/Seafile
-workloads. It uses path-style addressing with region `us-east-1`. Each Garage
+workloads. It uses path-style addressing with the region in `s3_region`. Each Garage
 pod terminates TLS with an nginx sidecar, so the S3 VIP has end-to-end TLS
 without a proxy hop on the cluster network.
 

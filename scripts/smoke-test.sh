@@ -142,9 +142,10 @@ garage_s3_certificate() {
 }
 
 s3_endpoint_ready() {
-  local endpoint code
-  endpoint=$(setting s3_endpoint)
-  [[ -n "$endpoint" ]] || return 1
+  local domain endpoint code
+  domain=$(setting domain)
+  [[ -n "$domain" ]] || return 1
+  endpoint="https://s3.$domain"
   # Garage answers unsigned requests with an S3 error, so any HTTP response
   # proves the TLS sidecar and Garage are reachable.
   code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$endpoint/" 2>/dev/null || true)

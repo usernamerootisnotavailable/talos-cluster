@@ -12,19 +12,17 @@ metadata:
   namespace: flux-system
 type: Opaque
 stringData:
+  # ExternalDNS TXT owner ID. Usually the same as talos.cluster_name.
   cluster_name: homelab
+  # Also sets the S3 endpoint hostname to s3.<domain>.
   domain: example.com
   acme_email: admin@example.com
   acme_server: https://acme-v02.api.letsencrypt.org/directory
   ingress_vip: 10.10.0.50
-  # App volumes use the default Longhorn class with three replicas.
-  storage_class: longhorn
   # Database volumes are already replicated by their operators, so they use a
   # one-replica class. Budget: 3x20 + 3x20 + 3x20 + 3x5 = 195Gi logical, about
   # 65Gi per worker on the 100Gi Longhorn disks.
   storage_class_db: longhorn-db
-  s3_endpoint: https://s3.example.com
-  s3_endpoint_hostport: s3.example.com:443
   s3_region: us-east-1
   # Capacity per Garage node for the layout. Keep it below the real free space
   # on the 500G worker disk; Garage also stores metadata and snapshots there.
@@ -36,6 +34,7 @@ stringData:
   # Must match talos.pod_cidr in the infrastructure file. The backup pods use
   # this range when they reach the S3 VIP.
   pod_cidr: 10.244.0.0/16
+  # Replica count for the default Longhorn class used by app PVCs.
   longhorn_replicas: "3"
   longhorn_bucket: longhorn-backups
   traefik_replicas: "2"
@@ -68,6 +67,7 @@ stringData:
   valkey_backup_retention: 30d
   demo_host: demo
   # Technitium DNS server used by ExternalDNS for RFC 2136 and AXFR.
+  # Must match the first talos.nameservers entry.
   technitium_dns_host: 10.10.0.53
   # TSIG key name created in Technitium for ExternalDNS.
   external_dns_tsig_key_name: external-dns

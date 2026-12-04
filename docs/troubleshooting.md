@@ -117,8 +117,8 @@ variable 'foo' not found
 ```
 
 A manifest uses `${foo}` but the settings Secret has no key `foo`. Add it to
-`settings.sops.yaml`, commit, push, reconcile. `make check` finds this before
-Flux does when the settings file is decryptable.
+`config/gitops/settings.sops.yaml`, commit, push, reconcile. `make check` finds
+this before Flux does when the settings file is decryptable.
 
 ### HelmRelease stays not ready
 
@@ -324,8 +324,8 @@ kubectl -n postgres get backup
 kubectl -n postgres logs postgres-1 -c plugin-barman-cloud
 ```
 
-The ObjectStore needs an endpoint with the scheme, the `us-east-1` region, path
-addressing, and the bucket must exist. Check that `s3.example.com` resolves from
+The ObjectStore needs an endpoint with the scheme, the region from `s3_region`,
+path addressing, and the bucket must exist. Check that `s3.<domain>` resolves from
 the Postgres pods and that the certificate is valid; run `make s3-check` to test
 the key and bucket independently.
 

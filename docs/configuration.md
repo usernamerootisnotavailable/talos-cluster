@@ -46,7 +46,6 @@ SOPS decryption.
 | `bridge` | `vmbr0` | Management bridge |
 | `vlan_id` | `20` | VLAN tag, or `null` for an untagged bridge |
 | `tags` | `[talos, kubernetes]` | Proxmox tags |
-| `vm_id_start` | `300` | Informational; each node sets `vm_id` explicitly |
 | `cpu_type` | `host` | Proxmox CPU model. `host` prevents live migration |
 | `iso_attached` | `true` | Attach the installer ISO and boot it as a fallback. Set to `false` after installation |
 
@@ -122,23 +121,20 @@ value is quoted.
 
 | Key | Example | Used by |
 | --- | --- | --- |
-| `cluster_name` | `homelab` | Documentation and labels |
-| `domain` | `example.com` | Wildcard certificate, demo route |
-| `technitium_dns_host` | `10.10.0.53` | ExternalDNS RFC 2136 and AXFR endpoint |
+| `cluster_name` | `homelab` | ExternalDNS TXT owner ID; usually the same as `talos.cluster_name` |
+| `domain` | `example.com` | Wildcard certificate, ExternalDNS, ingress routes; sets the S3 hostname to `s3.<domain>` |
+| `technitium_dns_host` | `10.10.0.53` | ExternalDNS RFC 2136 and AXFR endpoint; must match the first `talos.nameservers` entry |
 | `external_dns_tsig_key_name` | `external-dns` | ExternalDNS TSIG key name |
 | `acme_email` | `admin@example.com` | Let's Encrypt account |
 | `acme_server` | Let's Encrypt production URL | ClusterIssuer |
 | `ingress_vip` | `10.10.0.50` | MetalLB pool and Traefik annotation |
-| `storage_class` | `longhorn` | App PVCs; default Longhorn class with three replicas |
 | `storage_class_db` | `longhorn-db` | Database PVCs; one Longhorn replica because the databases replicate |
-| `s3_endpoint` | `https://s3.example.com` | All S3 clients |
-| `s3_endpoint_hostport` | `s3.example.com:443` | MariaDB physical backup |
 | `s3_region` | `us-east-1` | All S3 clients |
 | `garage_capacity` | `450G` | Per-node capacity used when `make garage-init` first assigns a node to the layout |
 | `s3_vip` | `10.10.0.51` | MetalLB address for the Garage Service |
 | `management_cidr` | `10.10.0.0/24` | Management networks allowed to reach the S3 VIP |
-| `pod_cidr` | `10.244.0.0/16` | Must match `talos.pod_cidr`; backup pods reach the S3 VIP from this range |
-| `longhorn_replicas` | `3` | Longhorn default app StorageClass |
+| `pod_cidr` | `10.244.0.0/16` | Must match `talos.pod_cidr`; backup pods reach the S3 VIP from this range. `make check` verifies it |
+| `longhorn_replicas` | `3` | Replica count for the default Longhorn class used by app PVCs |
 | `longhorn_bucket` | `longhorn-backups` | Longhorn backup target |
 | `traefik_replicas` | `2` | Traefik Deployment |
 | `postgres_image` | `ghcr.io/cloudnative-pg/postgresql:18.7` | CNPG Cluster |
@@ -171,8 +167,13 @@ value is quoted.
 | `demo_host` | `demo` | Demo IngressRoute host prefix |
 
 `make check` fails when a `${placeholder}` in a Kubernetes manifest has no
-matching key in the settings Secret. Without a decryptable encrypted file it
-uses `settings.sops.yaml.example`, so the check also works in CI.
+matching key in the settings Secret. It also verifies the cross-file values:
+`talos.pod_cidr` equals `pod_cidr`, `technitium_dns_host` equals the first
+`talos.nameservers` entry. It fails if a Kubernetes manifest or a decrypted
+S3 credential hardcodes an S3 endpoint or region. It also fails
+when a settings key has no row in this table or no manifest or script consumes
+it. Without a decryptable encrypted file it uses the examples, so the check also
+works in CI.
 
 ### Storage budget
 
@@ -183,12 +184,11 @@ about 65 GiB per worker on the 100 GiB Longhorn disks. The data services
 replicate or shard their data across instances, so Longhorn does not need to add
 two more storage copies.
 
-App PVCs use `storage_class` (`longhorn`) with `longhorn_replicas: 3`. When you
+App PVCs use the default Longhorn class with `longhorn_replicas: 3`. When you
 add an app volume, keep the total of all Longhorn volume sizes below the
 per-worker disk size; with three workers and three replicas, every worker stores
-a replica of every volume. Changing `storage_class_db` or `storage_class` after
-PVCs exist does not move the existing volumes; recreate the PVC to use a
-different class.
+a replica of every volume. Changing `storage_class_db` after PVCs exist does
+not move the existing volumes; recreate the PVC to use a different class.
 
 Garage does not use Longhorn. Each worker's 500 GB disk holds Garage data and
 metadata under `/var/mnt/garage`. `garage_capacity` is the per-node
@@ -208,11 +208,18 @@ accepting writes when a node's disk fills.
 | `postgres-superuser`, `postgres-app` | `username`, `password` |
 | `postgres-s3` | `access-key-id`, `secret-access-key`, `region` |
 | `mariadb-root`, `mariadb-app` | `password` |
-| `mariadb-s3` | `access-key-id`, `secret-access-key`, `region` |
+| `mariadb-s3` | `access-key-id`, `secret-access-key` |
 | `elasticsearch-s3-keystore` | `s3.client.default.access_key`, `s3.client.default.secret_key` |
 | `valkey-auth` | `default`, `sentinel` |
 | `garage-rpc` | `rpcSecret` |
-| `valkey-s3` | `access-key-id`, `secret-access-key`, `region` |
+| `valkey-s3` | `access-key-id`, `secret-access-key` |
+
+`postgres-s3` gets `region` from `${s3_region}`. `longhorn-backup-credentials`
+gets `AWS_ENDPOINTS` from `https://s3.${domain}` and `AWS_REGION` from
+`${s3_region}`. Both are filled by their Flux Kustomizations after decryption.
+Edit the domain and region in the settings Secret, not those credential files.
+The MariaDB and Valkey manifests build the endpoint from `domain` and read
+`s3_region` directly, so their credential Secrets hold only the access keys.
 
 S3 keys live in the five client Secrets: `postgres-s3`, `mariadb-s3`,
 `valkey-s3`, `elasticsearch-s3-keystore`, and `longhorn-backup-credentials`.

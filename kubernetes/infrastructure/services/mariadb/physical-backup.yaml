@@ -13,7 +13,7 @@ spec:
     s3:
       bucket: ${mariadb_bucket}
       prefix: physical
-      endpoint: ${s3_endpoint_hostport}
+      endpoint: s3.${domain}:443
       region: ${s3_region}
       accessKeyIdSecretKeyRef:
         name: mariadb-s3

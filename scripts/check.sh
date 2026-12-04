@@ -8,7 +8,9 @@ cd "$repo_root" || exit 1
 TF_BIN=${TF:-tofu}
 failures=0
 tmp=$(mktemp)
-trap 'rm -f "$tmp"' EXIT
+tmp_infra=$(mktemp)
+tmp_secret=$(mktemp)
+trap 'rm -f "$tmp" "$tmp_infra" "$tmp_secret"' EXIT
 
 pass() { printf 'PASS  %s\n' "$1"; }
 fail() {
@@ -149,9 +151,12 @@ fi
 if [[ -n "$settings_file" ]]; then
   keys=$(awk '/^stringData:/{found=1;next} found && /^[^[:space:]]/{found=0} found' "$settings_file" |
     sed -n 's/^[[:space:]]*\([A-Za-z0-9_][A-Za-z0-9_]*\):.*/\1/p' | sort -u)
-  vars=$(grep -rhoE '\$\{[A-Za-z0-9_]+\}' kubernetes \
-    --include='*.yaml' --exclude='*.example' --exclude='*.sops.yaml' |
-    tr -d '${}' | sort -u)
+  vars=$({
+    grep -rhoE '\$\{[A-Za-z0-9_]+\}' kubernetes \
+      --include='*.yaml' --exclude='*.example' --exclude='*.sops.yaml'
+    grep -rhoE '\$\{[A-Za-z0-9_]+\}' kubernetes \
+      --include='*.sops.yaml.example'
+  } | tr -d '${}' | sort -u)
   missing=""
   for var in $vars; do
     if ! printf '%s\n' "$keys" | grep -qx "$var"; then
@@ -166,6 +171,113 @@ if [[ -n "$settings_file" ]]; then
   fi
 else
   skip "settings placeholder check (no example or decryptable settings file)"
+fi
+
+echo "==> settings coverage"
+if [[ -n "$settings_file" ]]; then
+  undocumented=""
+  unused=""
+  documented=$(grep -oE '^\| `[A-Za-z0-9_]+`' docs/configuration.md |
+    sed 's/^| `//;s/`$//' | sort -u)
+  for key in $keys; do
+    if ! printf '%s\n' "$documented" | grep -qx "$key"; then
+      undocumented+=" $key"
+    fi
+    if ! grep -rqF "\${$key}" kubernetes 2>/dev/null &&
+      ! grep -rqE "setting[[:space:]]+$key\\b" scripts 2>/dev/null; then
+      unused+=" $key"
+    fi
+  done
+  if [[ -z "$undocumented" ]]; then
+    pass "every settings key is documented"
+  else
+    fail "settings keys missing from docs/configuration.md:$undocumented"
+  fi
+  if [[ -z "$unused" ]]; then
+    pass "every settings key is used"
+  else
+    fail "settings keys not used by any manifest or script:$unused"
+  fi
+else
+  skip "settings coverage (no settings file)"
+fi
+
+echo "==> configuration consistency"
+infra_sops=config/infrastructure.sops.yaml
+infra_example=config/infrastructure.sops.yaml.example
+infra_file=""
+infra_label=""
+if [[ -f "$infra_sops" ]] && command -v sops >/dev/null 2>&1 &&
+  sops -d "$infra_sops" >"$tmp_infra" 2>/dev/null; then
+  infra_file=$tmp_infra
+  infra_label=infrastructure.sops.yaml
+elif [[ -f "$infra_example" ]]; then
+  infra_file=$infra_example
+  infra_label=infrastructure.sops.yaml.example
+fi
+
+if [[ -n "$infra_file" && -n "$settings_file" ]]; then
+  yaml_value() {
+    sed -n "s/^[[:space:]]*$2:[[:space:]]*//p" "$1" | head -n1 | sed 's/[[:space:]]*$//'
+  }
+
+  infra_pod=$(yaml_value "$infra_file" pod_cidr)
+  settings_pod=$(yaml_value "$settings_file" pod_cidr)
+  if [[ -z "$infra_pod" || -z "$settings_pod" ]]; then
+    fail "could not read pod_cidr from $infra_label and $settings_label"
+  elif [[ "$infra_pod" == "$settings_pod" ]]; then
+    pass "pod_cidr matches between $infra_label and $settings_label"
+  else
+    fail "pod_cidr differs: $infra_label=$infra_pod $settings_label=$settings_pod"
+  fi
+
+  infra_ns=$(awk '/^[[:space:]]*nameservers:/{f=1;next} f && /^[[:space:]]*- /{sub(/^[[:space:]]*- /,""); print; exit}' "$infra_file")
+  settings_dns=$(yaml_value "$settings_file" technitium_dns_host)
+  if [[ -z "$infra_ns" || -z "$settings_dns" ]]; then
+    fail "could not read nameservers or technitium_dns_host"
+  elif [[ "$infra_ns" == "$settings_dns" ]]; then
+    pass "technitium_dns_host matches the first nameserver"
+  else
+    fail "technitium_dns_host differs: first nameserver=$infra_ns settings=$settings_dns"
+  fi
+
+  domain=$(yaml_value "$settings_file" domain)
+  if [[ -z "$domain" ]]; then
+    fail "settings domain is empty"
+  else
+    pass "settings domain is set"
+  fi
+
+  literals=$(grep -rnE '^[[:space:]]*(AWS_ENDPOINTS|AWS_REGION|region):[[:space:]]*(https?://|[a-z]{2}-[a-z]+-[0-9])' \
+    kubernetes --include='*.yaml' --include='*.sops.yaml.example' 2>/dev/null |
+    grep -vF '${' || true)
+  if [[ -n "$literals" ]]; then
+    printf '%s\n' "$literals"
+    fail "S3 endpoint or region is hardcoded in kubernetes"
+  else
+    pass "S3 endpoint and region come from settings"
+  fi
+
+  hardcoded=""
+  checked=0
+  for secret in \
+    kubernetes/infrastructure/controllers/longhorn/longhorn-backup-credentials.sops.yaml \
+    kubernetes/infrastructure/services/postgres/credentials.sops.yaml; do
+    [[ -f "$secret" ]] || continue
+    command -v sops >/dev/null 2>&1 || continue
+    sops -d "$secret" >"$tmp_secret" 2>/dev/null || continue
+    checked=$((checked + 1))
+    if grep -E '^[[:space:]]*(AWS_ENDPOINTS|AWS_REGION|region):[[:space:]]*(https?://|[a-z]{2}-[a-z]+-[0-9])' "$tmp_secret" | grep -vFq '${'; then
+      hardcoded+=" $secret"
+    fi
+  done
+  if [[ -n "$hardcoded" ]]; then
+    fail "S3 endpoint or region is hardcoded in:$hardcoded"
+  elif [[ "$checked" -gt 0 ]]; then
+    pass "decrypted S3 credentials use settings placeholders"
+  fi
+else
+  skip "configuration consistency (missing example or encrypted config)"
 fi
 
 echo "==> SOPS recipient"

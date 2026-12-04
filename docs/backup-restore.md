@@ -37,7 +37,7 @@ matching service Secret:
 
 ```bash
 AWS_ACCESS_KEY_ID=<access-key> AWS_SECRET_ACCESS_KEY=<secret> \
-  aws --endpoint-url https://s3.example.com s3 ls s3://postgres-backups/
+  aws --endpoint-url https://s3.<domain> s3 ls s3://postgres-backups/
 ```
 
 `make s3-check` runs the same access and object tests against a temporary pod.
@@ -169,7 +169,7 @@ spec:
     s3:
       bucket: mariadb-backups
       prefix: physical
-      endpoint: s3.example.com:443
+      endpoint: s3.<domain>:443
       region: us-east-1
       accessKeyIdSecretKeyRef:
         name: mariadb-s3
@@ -180,6 +180,9 @@ spec:
       tls:
         enabled: true
 ```
+
+The endpoint, region, and bucket in this example are placeholders. Use
+`s3.<domain>:443`, `s3_region`, and `mariadb_bucket` from the settings Secret.
 
 The operator downloads the physical backup before the database starts. Verify
 the data, then recreate the replication members and point applications at the
@@ -245,7 +248,7 @@ this build; see `kubernetes/infrastructure/controllers/longhorn/helmrelease.yaml
 before scaling it up. The restored volume becomes available as a PV; bind the
 application PVC to it by name. Longhorn's documentation covers the exact CR
 shape. The important part is that the backup target already points at
-`s3://longhorn-backups@us-east-1/` and the credential Secret is present.
+`s3://<longhorn_bucket>@<s3_region>/` and the credential Secret is present.
 The bucket has no Object Lock, so an old backup can be overwritten or deleted by
 a leaked credential. The planned off-site restic export is the only immutable
 copy, and it is not implemented.

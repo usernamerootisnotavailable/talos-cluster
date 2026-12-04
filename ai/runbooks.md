@@ -14,9 +14,10 @@ make check-manifests
 make check-talos
 ```
 
-`make check` runs all of the above plus the placeholder check. It does not need
-an age key: when there is no decryptable `settings.sops.yaml`, it uses
-`settings.sops.yaml.example`. CI runs the same checks with ShellCheck.
+`make check` runs all of the above plus the placeholder and cross-file
+consistency checks. It does not need an age key: when there is no decryptable
+`settings.sops.yaml`, it uses `settings.sops.yaml.example`. CI runs the same
+checks with ShellCheck.
 
 ## Offline Talos render test
 

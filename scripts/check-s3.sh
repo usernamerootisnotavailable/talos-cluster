@@ -29,10 +29,12 @@ secret_value() {
   kubectl -n "$namespace" get secret "$secret" -o go-template="{{index .data \"$key\" | base64decode}}"
 }
 
-endpoint=$(setting s3_endpoint)
+domain=$(setting domain)
+region=$(setting s3_region)
+endpoint="https://s3.$domain"
 pg_bucket=$(setting postgres_bucket)
 maria_bucket=$(setting mariadb_bucket)
-for value in "$endpoint" "$pg_bucket" "$maria_bucket"; do
+for value in "$domain" "$region" "$endpoint" "$pg_bucket" "$maria_bucket"; do
   [[ -n "$value" ]] || { echo "cluster-settings is missing an S3 value" >&2; exit 1; }
 done
 
@@ -46,7 +48,7 @@ done
 
 cat >"$tmp_dir/check.sh" <<'SCRIPT'
 set -eu
-export AWS_DEFAULT_REGION=us-east-1
+export AWS_DEFAULT_REGION=$REGION
 fail() { echo "FAIL: $*" >&2; exit 1; }
 aws() { command aws --endpoint-url "$ENDPOINT" "$@"; }
 
@@ -112,6 +114,8 @@ spec:
       env:
         - name: ENDPOINT
           value: "${endpoint}"
+        - name: REGION
+          value: "${region}"
         - name: PG_BUCKET
           value: "${pg_bucket}"
         - name: MARIA_BUCKET

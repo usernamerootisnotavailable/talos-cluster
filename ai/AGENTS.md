@@ -140,9 +140,10 @@ make kubeconfig
 
 1. `tofu -chdir=terraform fmt -check -recursive` and `tofu validate`.
 2. `bash -n scripts/*.sh`.
-3. `make check` — runs the manifest build with stubbed secrets and the offline
-   Talos render. It does not need an age key; placeholders are checked against
-   `settings.sops.yaml.example` when no encrypted settings file is available.
+3. `make check` — runs the manifest build with stubbed secrets, cross-file
+   config checks, and the offline Talos render. It does not need an age key;
+   placeholders and consistency checks use `settings.sops.yaml.example` and
+   `infrastructure.sops.yaml.example` when no encrypted files are available.
 4. `scripts/check-manifests.sh` builds `clusters/main`, `config/gitops`,
    `controllers`, `services`, and `apps`; `scripts/check-talos.sh` renders a
    control-plane and worker config.

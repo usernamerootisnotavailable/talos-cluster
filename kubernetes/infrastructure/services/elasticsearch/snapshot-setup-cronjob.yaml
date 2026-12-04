@@ -37,7 +37,7 @@ spec:
                 - name: BUCKET
                   value: ${elasticsearch_bucket}
                 - name: ENDPOINT
-                  value: ${s3_endpoint}
+                  value: https://s3.${domain}
                 - name: REGION
                   value: ${s3_region}
                 - name: SLM_SCHEDULE

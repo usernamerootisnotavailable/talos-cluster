@@ -47,8 +47,11 @@ Minimum changes:
 - Proxmox endpoint, token ID, token secret, node name and datastores.
 - Every node name, address and VM ID. Keep the API VIP, ingress VIP and S3 VIP
   outside the DHCP range.
-- Domain, ACME email, ingress VIP, S3 VIP, and the `s3_endpoint` and
-  `s3_endpoint_hostport` values that match the domain.
+- Domain (also sets the S3 hostname `s3.<domain>`), ACME email, ingress VIP,
+  S3 VIP.
+- Leave the `${domain}` and `${s3_region}` placeholders in the Longhorn Secret
+  and in `postgres-s3`. Flux fills them from the settings Secret; edit the
+  access keys and database passwords as usual.
 - The Technitium TSIG secret. It must match the key name and HMAC secret you
   created in the [Technitium DNS policy](prerequisites.md#dns).
 - `garage_capacity`, the per-node capacity used by `make garage-init`. The

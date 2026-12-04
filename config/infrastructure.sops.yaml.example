@@ -20,7 +20,6 @@ proxmox:
   tags:
     - talos
     - kubernetes
-  vm_id_start: 300
   cpu_type: host
   iso_attached: true
 

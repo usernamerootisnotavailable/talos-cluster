@@ -130,9 +130,9 @@ writing guidelines used for `docs/`.
 
 GitHub Actions runs the static checks on every pull request and push to `main`:
 ShellCheck, `tofu fmt/init/validate`, Kustomization builds with stub secrets,
-and an offline `talosctl` render of the control-plane and worker configs. It
-does not deploy or need cluster credentials. Run the same checks locally with
-`make check`.
+cross-file configuration checks, and an offline `talosctl` render of the
+control-plane and worker configs. It does not deploy or need cluster
+credentials. Run the same checks locally with `make check`.
 
 ## Scope
 
