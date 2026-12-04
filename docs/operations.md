@@ -25,7 +25,7 @@ kubectl top nodes
 1. Edit the encrypted settings:
 
    ```bash
-   make secrets-edit FILE=kubernetes/clusters/main/settings/settings.sops.yaml
+   make secrets-edit FILE=config/gitops/settings.sops.yaml
    ```
 
 2. Commit and push.

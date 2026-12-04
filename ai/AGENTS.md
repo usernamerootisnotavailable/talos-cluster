@@ -9,7 +9,7 @@ operator documentation.
 
 1. Never commit plaintext environment values or secrets. Addresses, names,
    domains, sizes, passwords and tokens belong in `*.sops.yaml` files. New
-   placeholders go in `*.example.yaml`.
+   placeholders go in `*.sops.yaml.example`.
 2. Edit encrypted files only through `sops`:
    `make secrets-edit FILE=<path>`. Do not decrypt into tracked files.
 3. Never commit the age key, `build/kubeconfig`, `build/talosconfig`,
@@ -39,15 +39,17 @@ operator documentation.
 
 | Path | Purpose |
 | --- | --- |
-| `config/infrastructure.example.yaml` | Template for Proxmox and Talos topology |
+| `config/infrastructure.sops.yaml.example` | Template for Proxmox and Talos topology |
 | `config/infrastructure.sops.yaml` | Encrypted real topology (user-generated) |
+| `config/gitops/settings.sops.yaml.example` | Template for the GitOps settings Secret |
+| `config/gitops/settings.sops.yaml` | Encrypted GitOps settings (user-generated) |
 | `terraform/` | OpenTofu VM definitions and inventory writer |
 | `talos/schematic.yaml` | Image Factory extensions |
 | `talos/patches/*.tmpl` | Machine config patch templates rendered by `scripts/talos-config.sh` |
 | `talos/secrets.sops.yaml` | Encrypted Talos PKI bundle (user-generated) |
 | `scripts/` | Bootstrap and validation entrypoints |
 | `scripts/label-workers.sh` | Applies the worker role label with the admin kubeconfig |
-| `kubernetes/clusters/main/` | Flux entrypoint, Kustomization objects, settings Secret |
+| `kubernetes/clusters/main/` | Flux entrypoint and Kustomization objects |
 | `kubernetes/infrastructure/controllers/` | Namespaces, HelmRepositories, MetalLB, cert-manager, Longhorn, CNPG, Barman plugin, MariaDB operator, ECK, metrics-server |
 | `kubernetes/infrastructure/services/` | Pool, ClusterIssuer, wildcard Certificate, Traefik, ExternalDNS, Garage, databases, backup schedules |
 | `kubernetes/apps/` | Demo application |
@@ -140,8 +142,8 @@ make kubeconfig
 2. `bash -n scripts/*.sh`.
 3. `make check` — runs the manifest build with stubbed secrets and the offline
    Talos render. It does not need an age key; placeholders are checked against
-   `settings.example.yaml` when no encrypted settings file is available.
-4. `scripts/check-manifests.sh` builds `clusters/main`, `clusters/main/settings`,
+   `settings.sops.yaml.example` when no encrypted settings file is available.
+4. `scripts/check-manifests.sh` builds `clusters/main`, `config/gitops`,
    `controllers`, `services`, and `apps`; `scripts/check-talos.sh` renders a
    control-plane and worker config.
 5. For SOPS or lifecycle changes, test in a copy of the repository with a

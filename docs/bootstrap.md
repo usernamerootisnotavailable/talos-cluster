@@ -30,7 +30,7 @@ on save.
 
 ```bash
 make secrets-edit FILE=config/infrastructure.sops.yaml
-make secrets-edit FILE=kubernetes/clusters/main/settings/settings.sops.yaml
+make secrets-edit FILE=config/gitops/settings.sops.yaml
 make secrets-edit FILE=kubernetes/infrastructure/controllers/cert-manager/cloudflare-api-token.sops.yaml
 make secrets-edit FILE=kubernetes/infrastructure/controllers/longhorn/longhorn-backup-credentials.sops.yaml
 make secrets-edit FILE=kubernetes/infrastructure/services/postgres/credentials.sops.yaml

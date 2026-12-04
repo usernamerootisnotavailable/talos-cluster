@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | Proxmox + Talos topology | `config/infrastructure.sops.yaml` | `scripts/tofu.sh` -> OpenTofu `yamldecode(file(...))` |
 | Talos PKI | `talos/secrets.sops.yaml` | `scripts/talos-config.sh` via `sops exec-file` |
-| GitOps settings | `kubernetes/clusters/main/settings/settings.sops.yaml` | Flux `cluster-settings` Kustomization |
+| GitOps settings | `config/gitops/settings.sops.yaml` | Flux `cluster-settings` Kustomization |
 | Per-service secrets | `kubernetes/**/**.sops.yaml` | Flux Kustomizations with `decryption` |
 
 Terraform reads the YAML directly and writes `build/talos/cluster.env` plus
@@ -135,8 +135,8 @@ namespace; the DNS server is outside the cluster.
 
 | Change | File |
 | --- | --- |
-| VM sizing/IPs | `config/infrastructure.example.yaml`, encrypted copy |
-| Disk identity (serials) | `config/infrastructure.example.yaml` + encrypted copy, `terraform/main.tf`, `talos/patches/worker.yaml.tmpl` |
+| VM sizing/IPs | `config/infrastructure.sops.yaml.example`, encrypted copy |
+| Disk identity (serials) | `config/infrastructure.sops.yaml.example` + encrypted copy, `terraform/main.tf`, `talos/patches/worker.yaml.tmpl` |
 | Talos version | encrypted infrastructure file, `README.md` version table |
 | Image extensions | `talos/schematic.yaml`, then `make schematic` |
 | Static networking / hostname / VIP | `talos/patches/*.tmpl` + `scripts/talos-config.sh` |
@@ -149,4 +149,4 @@ namespace; the DNS server is outside the cluster.
 | Chart version | HelmRelease `version` |
 | Backup schedule | settings Secret |
 | Garage layout and capacity | `scripts/garage-init.sh`, `garage_capacity` in settings |
-| New secret | `*.example.yaml` + `*.sops.yaml` + kustomization |
+| New secret | `*.sops.yaml.example` + `*.sops.yaml` + kustomization |

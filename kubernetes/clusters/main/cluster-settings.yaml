@@ -9,7 +9,7 @@ spec:
   timeout: 5m
   prune: true
   wait: true
-  path: ./kubernetes/clusters/main/settings
+  path: ./config/gitops
   sourceRef:
     kind: GitRepository
     name: flux-system

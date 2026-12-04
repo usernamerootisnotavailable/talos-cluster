@@ -98,7 +98,6 @@ if [[ "$encrypted_count" -eq 0 ]]; then
   skip "kustomize builds (run 'make secrets-init' to create the encrypted manifests)"
 else
   for dir in \
-    kubernetes/clusters/main/settings \
     kubernetes/infrastructure/controllers \
     kubernetes/infrastructure/services \
     kubernetes/apps; do
@@ -109,6 +108,14 @@ else
       fail "kustomize $dir"
     fi
   done
+fi
+if [[ -f config/gitops/settings.sops.yaml ]]; then
+  if kubectl kustomize config/gitops >/dev/null 2>"$tmp"; then
+    pass "kustomize config/gitops"
+  else
+    cat "$tmp"
+    fail "kustomize config/gitops"
+  fi
 fi
 
 echo "==> manifests with generated stubs"
@@ -126,8 +133,8 @@ else
 fi
 
 echo "==> settings placeholders"
-settings_sops=kubernetes/clusters/main/settings/settings.sops.yaml
-settings_example=kubernetes/clusters/main/settings/settings.example.yaml
+settings_sops=config/gitops/settings.sops.yaml
+settings_example=config/gitops/settings.sops.yaml.example
 settings_file=""
 settings_label=""
 if [[ -f "$settings_sops" ]] && command -v sops >/dev/null 2>&1 &&
@@ -136,14 +143,14 @@ if [[ -f "$settings_sops" ]] && command -v sops >/dev/null 2>&1 &&
   settings_label=settings.sops.yaml
 elif [[ -f "$settings_example" ]]; then
   settings_file=$settings_example
-  settings_label=settings.example.yaml
+  settings_label=settings.sops.yaml.example
 fi
 
 if [[ -n "$settings_file" ]]; then
   keys=$(awk '/^stringData:/{found=1;next} found && /^[^[:space:]]/{found=0} found' "$settings_file" |
     sed -n 's/^[[:space:]]*\([A-Za-z0-9_][A-Za-z0-9_]*\):.*/\1/p' | sort -u)
   vars=$(grep -rhoE '\$\{[A-Za-z0-9_]+\}' kubernetes \
-    --include='*.yaml' --exclude='*.example.yaml' --exclude='*.sops.yaml' |
+    --include='*.yaml' --exclude='*.example' --exclude='*.sops.yaml' |
     tr -d '${}' | sort -u)
   missing=""
   for var in $vars; do

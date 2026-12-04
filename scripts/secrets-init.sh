@@ -14,6 +14,18 @@ command -v openssl >/dev/null 2>&1 || {
 key_file=${SOPS_AGE_KEY_FILE:-"$HOME/.config/sops/age/keys.txt"}
 force=${FORCE:-0}
 
+# The GitOps settings Secret moved from kubernetes/clusters/main/settings/ to
+# config/gitops/. Refuse to generate a placeholder file while the old encrypted
+# copy still holds the real values.
+legacy_settings=kubernetes/clusters/main/settings/settings.sops.yaml
+if [[ -f "$legacy_settings" && ! -f config/gitops/settings.sops.yaml ]]; then
+  echo "ERROR: the settings Secret moved to config/gitops/." >&2
+  echo "       Move the encrypted file before running secrets-init:" >&2
+  echo "         mkdir -p config/gitops" >&2
+  echo "         git mv $legacy_settings config/gitops/settings.sops.yaml" >&2
+  exit 1
+fi
+
 # Generated secrets are written to private temp locations and renamed into
 # place only after encryption and validation, so an interrupt cannot leave
 # plaintext at a tracked path. All temp locations are removed on every exit.
@@ -107,7 +119,7 @@ fi
 encrypted=0
 skipped=0
 while IFS= read -r -d '' src; do
-  dst="${src%.example.yaml}.sops.yaml"
+  dst="${src%.example}"
   if [[ -f "$dst" && "$force" != "1" ]]; then
     if ! grep -q '^sops:' "$dst"; then
       echo "ERROR: $dst exists but is not SOPS-encrypted (interrupted run?)." >&2
@@ -136,7 +148,7 @@ while IFS= read -r -d '' src; do
   fi
   echo "==> encrypted $dst"
   encrypted=$((encrypted + 1))
-done < <(find config kubernetes -type f -name '*.example.yaml' -print0)
+done < <(find config kubernetes -type f -name '*.sops.yaml.example' -print0)
 
 if [[ ! -f talos/secrets.sops.yaml || "$force" = "1" ]]; then
   plain_dir=$(mktemp -d "${TMPDIR:-/tmp}/talos-secrets.XXXXXX")
@@ -180,7 +192,7 @@ Encrypted ${encrypted} example file(s), skipped ${skipped}.
 Next steps:
   1. Edit the values (topology, credentials, domain) in the encrypted files:
        make secrets-edit FILE=config/infrastructure.sops.yaml
-       make secrets-edit FILE=kubernetes/clusters/main/settings/settings.sops.yaml
+       make secrets-edit FILE=config/gitops/settings.sops.yaml
        make secrets-edit FILE=kubernetes/infrastructure/services/postgres/credentials.sops.yaml
      ... and the other *.sops.yaml files under kubernetes/.
   2. After the cluster is up, assign the Garage layout and import the client
