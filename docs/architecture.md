@@ -134,19 +134,21 @@ owns, so this label survives reconciliation. Control planes receive their role
 label through Talos's control-plane client.
 
 Talos sets Pod Security Admission to enforce `baseline` by default, with
-`warn: restricted`, and exempts only `kube-system`. Two namespaces need the
+`warn: restricted`, and exempts only `kube-system`. Three namespaces need the
 privileged label:
 
 - `longhorn-system` for Longhorn's privileged components.
 - `metallb-system` because the speaker uses host networking and adds `NET_RAW`.
+- `garage` because Garage writes its node-local metadata and data through
+  `hostPath` volumes, and the baseline profile forbids `hostPath`. The
+  containers themselves stay hardened: Garage runs as root only to write the
+  root-owned disk, drops all capabilities, and uses a read-only root
+  filesystem, and the nginx sidecar runs unprivileged.
 
-`garage` stays at `baseline`. The Garage container runs as root to write the
-root-owned hostPath, but it drops all capabilities and has a read-only root
-filesystem, which baseline allows. The nginx sidecar runs as an unprivileged
-user. `elasticsearch` also stays at `baseline`. ECK's prepare-fs and keystore
-init containers do not require privileged admission, and the Elasticsearch
-resource disables mmap. If mmap is re-enabled with a privileged sysctl init
-container, the namespace must be changed to privileged.
+`elasticsearch` stays at `baseline`. ECK's prepare-fs and keystore init
+containers do not require privileged admission, and the Elasticsearch resource
+disables mmap. If mmap is re-enabled with a privileged sysctl init container,
+the namespace must be changed to privileged.
 
 ## GitOps layout
 

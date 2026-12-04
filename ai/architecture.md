@@ -89,11 +89,11 @@ namespace; the DNS server is outside the cluster.
   worker can be lost without stopping writes. Data and metadata are on the
   dedicated disk; the nginx sidecar terminates TLS in the pod. The admin API
   binds to 127.0.0.1 and has no Service.
-- PSA `baseline` is the Talos default. `longhorn-system` and `metallb-system`
-  are privileged; `garage` and `elasticsearch` are baseline because Garage only
-  needs root for the root-owned hostPath (no capabilities, read-only root), the
-  nginx sidecar is unprivileged, mmap is disabled, and ECK's init containers are
-  unprivileged.
+- PSA `baseline` is the Talos default. `longhorn-system`, `metallb-system` and
+  `garage` are privileged. `garage` needs `hostPath` for node-local data, which
+  baseline forbids; its containers stay hardened (all capabilities dropped,
+  read-only root, unprivileged nginx sidecar). `elasticsearch` is baseline
+  because mmap is disabled and ECK's init containers are unprivileged.
 - Every `${...}` token in `kubernetes/**/*.yaml` has a key in the settings
   Secret. `scripts/check.sh` enforces this after decryption.
 - The settings Secret is in `flux-system`; components read it through

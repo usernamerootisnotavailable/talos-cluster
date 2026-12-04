@@ -52,6 +52,12 @@ apiVersion: v1
 kind: Namespace
 metadata:
   name: garage
+  labels:
+    # Garage writes node-local metadata and data through hostPath volumes, and
+    # the baseline profile forbids hostPath. The chart's containers stay
+    # hardened: Garage drops all capabilities and uses a read-only root
+    # filesystem, and the nginx sidecar runs unprivileged.
+    pod-security.kubernetes.io/enforce: privileged
 ---
 apiVersion: v1
 kind: Namespace
