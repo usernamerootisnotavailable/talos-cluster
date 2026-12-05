@@ -13,9 +13,9 @@
 creation_rules:
   - path_regex: ^config/(gitops|secrets)/.*\.sops\.yaml$
     encrypted_regex: ^(data|stringData)$
-    age: REPLACE_WITH_YOUR_AGE_PUBLIC_KEY
+    age: age1xv7wlxllaf443k9zrr6pv2yajzm73f9hypfl2wht7q570pkdj4rqhrlzkq
   - path_regex: ^(config|talos)/.*\.sops\.yaml$
-    age: REPLACE_WITH_YOUR_AGE_PUBLIC_KEY
+    age: age1xv7wlxllaf443k9zrr6pv2yajzm73f9hypfl2wht7q570pkdj4rqhrlzkq
   - path_regex: .*\.sops\.yaml$
     encrypted_regex: ^(data|stringData)$
-    age: REPLACE_WITH_YOUR_AGE_PUBLIC_KEY
+    age: age1xv7wlxllaf443k9zrr6pv2yajzm73f9hypfl2wht7q570pkdj4rqhrlzkq
