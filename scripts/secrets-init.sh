@@ -49,12 +49,17 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Generate the Garage RPC secret into a private temp directory, encrypt it to a
-# sibling temp file, validate the result, then rename it into place. The value
-# is expanded by the shell, so it never appears in a process argument, and no
-# plaintext ever touches a tracked path.
-encrypt_rpc_secret() {
+# Generate values that must not stay as placeholders (the Garage RPC secret)
+# into a private temp directory, encrypt the result to a sibling temp file,
+# validate it, then rename it into place. The value is expanded by the shell, so
+# it never appears in a process argument, and no plaintext ever touches a
+# tracked path.
+encrypt_generated_secret() {
   local src=$1 dst=$2 secret template plain output
+  if ! grep -q 'REPLACE_WITH_64_HEX_CHARS' "$src"; then
+    echo "ERROR: $src has no REPLACE_WITH_64_HEX_CHARS placeholder" >&2
+    return 1
+  fi
   secret=$(openssl rand -hex 32)
   template=$(<"$src")
   rpc_plain_dir=$(mktemp -d "${TMPDIR:-/tmp}/garage-rpc.XXXXXX")
@@ -130,10 +135,10 @@ while IFS= read -r -d '' src; do
     skipped=$((skipped + 1))
     continue
   fi
-  if [[ "$dst" == *"/garage/rpc-secret.sops.yaml" ]]; then
+  if [[ "$dst" == "config/secrets/secrets.sops.yaml" ]]; then
     # A node-visible placeholder would let Garage bind nodes with a known
     # secret; generate a fresh 32-byte value on first creation.
-    if ! encrypt_rpc_secret "$src" "$dst"; then
+    if ! encrypt_generated_secret "$src" "$dst"; then
       exit 1
     fi
     echo "==> encrypted $dst"
@@ -190,13 +195,12 @@ cat <<EOF
 Encrypted ${encrypted} example file(s), skipped ${skipped}.
 
 Next steps:
-  1. Edit the values (topology, credentials, domain) in the encrypted files:
+  1. Edit the values (topology, settings, secrets) in the encrypted files:
        make secrets-edit FILE=config/infrastructure.sops.yaml
        make secrets-edit FILE=config/gitops/settings.sops.yaml
-       make secrets-edit FILE=kubernetes/infrastructure/services/postgres/credentials.sops.yaml
-     ... and the other *.sops.yaml files under kubernetes/.
+       make secrets-edit FILE=config/secrets/secrets.sops.yaml
   2. After the cluster is up, assign the Garage layout and import the client
-     keys from the edited Secrets:
+     keys from the substituted Secrets:
        make garage-init
   3. Register the Image Factory schematic and store its ID:
        make schematic

@@ -7,12 +7,14 @@ age private key never does.
 
 `.sops.yaml` has three rules, evaluated in order:
 
-- `config/gitops/*.sops.yaml` holds the settings Secret, a Kubernetes manifest,
-  so only `data` and `stringData` are encrypted. Kustomize can still read `kind`
-  and `metadata`, and Flux decrypts the values when it applies the file.
+- `config/gitops/*.sops.yaml` and `config/secrets/*.sops.yaml` hold Kubernetes
+  manifests, so only `data` and `stringData` are encrypted. Kustomize can still
+  read `kind` and `metadata`, and Flux decrypts the values when it applies the
+  file.
 - `config/*.sops.yaml` and `talos/*.sops.yaml` are plain configuration
-  documents, so every value is encrypted. The `config/gitops` rule comes first,
-  so the settings Secret is encrypted as a manifest instead.
+  documents, so every value is encrypted. The `config/gitops` and
+  `config/secrets` rule comes first, so those Kubernetes Secrets are encrypted
+  as manifests instead.
 - All other `*.sops.yaml` files are Kubernetes manifests, so only `data` and
   `stringData` are encrypted. That keeps object names and namespaces readable in
   diffs.
@@ -20,11 +22,11 @@ age private key never does.
 `make secrets-init` encrypts each `*.sops.yaml.example` to the matching
 `*.sops.yaml`. It skips files that already exist unless you pass `FORCE=1`.
 It also generates the Talos secrets bundle with `talosctl gen secrets` and
-encrypts it, and it generates the Garage RPC secret with `openssl rand -hex 32`
-before encrypting `garage/rpc-secret.sops.yaml`. That secret is shared by the
-three Garage nodes; a value known to someone else would let them impersonate a
-node and join the cluster. `make garage-init` runs after the cluster is up and
-imports the five client S3 keys from their Secrets.
+encrypts it, and it generates `garage_rpc_secret` with `openssl rand -hex 32`
+before encrypting `config/secrets/secrets.sops.yaml`. That secret is shared by
+the three Garage nodes; a value known to someone else would let them
+impersonate a node and join the cluster. `make garage-init` runs after the
+cluster is up and imports the five client S3 keys from the substituted Secrets.
 
 The age key must be a classic X25519 key. age 1.4 generates post-quantum keys by
 default and Flux 2.10 cannot decrypt them, so `secrets-init` asks for
@@ -70,19 +72,27 @@ flux get kustomizations
 kubectl -n flux-system logs deploy/kustomize-controller | grep -i sops
 ```
 
-## Adding a new encrypted file
+## Adding a new encrypted value
 
-1. Create `path/name.sops.yaml.example` with placeholder values.
-2. Run `make secrets-init`. It encrypts the new example to
-   `path/name.sops.yaml`.
-3. Add `name.sops.yaml` to the relevant `kustomization.yaml`.
-4. If it is a new settings value, add the key to the settings Secret and use it
-   as `${key}` in the manifest.
+1. Add the key with a placeholder to
+   `config/gitops/settings.sops.yaml.example` or
+   `config/secrets/secrets.sops.yaml.example`.
+2. Run `make secrets-init` if the encrypted file does not exist yet. Otherwise
+   use `make secrets-edit FILE=<file>` to add the key to the encrypted copy.
+3. Use `${key}` in the per-service Secret template or manifest.
+4. Add the key to the table in `docs/configuration.md`.
 5. Run `make check`, `make flux-reconcile`, and watch the Kustomization.
 
-For a new Kubernetes Secret, keep the encrypted keys in `stringData` so SOPS
-encrypts them individually. Do not use `data` with pre-encoded values unless the
-consumer requires it.
+Keep the values in `stringData` so SOPS encrypts them individually. Do not use
+`data` with pre-encoded values unless the consumer requires it.
+
+## Moving from per-service Secret files
+
+Earlier versions kept one encrypted file per service. If your checkout still has
+`kubernetes/**/*.sops.yaml`, copy each value into the matching key in
+`config/secrets/secrets.sops.yaml` (the mapping is in
+`docs/configuration.md`), then delete the old file. The per-service `.yaml`
+templates under `kubernetes/` are the only files that remain.
 
 ## Rotation
 
@@ -129,7 +139,7 @@ sops --encrypt --in-place build/recover/postgres-superuser.sops.yaml
 
 `build/` is git-ignored and the `*.sops.yaml` suffix makes the second creation
 rule match. Repeat for each Secret, assemble the replacement
-`kubernetes/infrastructure/services/postgres/credentials.sops.yaml`, then remove
+`config/secrets/secrets.sops.yaml`, then remove
 `build/recover`.
 
 For `config/infrastructure.sops.yaml` the values are the ones you entered
@@ -141,7 +151,7 @@ key and of the secrets bundle.
 
 ### Cloudflare API token
 
-Update `cloudflare-api-token.sops.yaml`, commit, then:
+Update `cloudflare_api_token` in `config/secrets/secrets.sops.yaml`, commit, then:
 
 ```bash
 make flux-reconcile
@@ -152,7 +162,8 @@ certificates remain valid until renewal.
 
 ### ExternalDNS TSIG key
 
-Create a new key in Technitium, update `tsig-secret.sops.yaml`, and add the new
+Create a new key in Technitium, update `external_dns_tsig_secret` in
+`config/secrets/secrets.sops.yaml`, and add the new
 key name to the zone's dynamic update and zone transfer policies. If the key
 name changes, update `external_dns_tsig_key_name` in the settings Secret too.
 Then reconcile and restart the pod so it reads the new environment:
@@ -197,9 +208,10 @@ ECK file realm procedure rather than editing the generated Secret directly.
 
 ### Garage S3 keys
 
-Each backup client has its own key, scoped to its bucket. The client Secret is
-the source of truth; `make garage-init` imports the key and grants the bucket.
-Garage has no IAM and no admin key.
+Each backup client has its own key, scoped to its bucket. The value in
+`config/secrets/secrets.sops.yaml` is the source of truth; Flux substitutes it
+into the client Secret, and `make garage-init` imports the key and grants the
+bucket. Garage has no IAM and no admin key.
 
 1. Generate a new access key and secret pair. A Garage access key ID starts
    with `GK` followed by 24 hex characters; the secret can be 64 hex characters.
@@ -211,11 +223,10 @@ Garage has no IAM and no admin key.
 
    Do not reuse the old access key ID: `garage-init` skips a key that already
    exists, so a changed secret under the same ID is not imported.
-2. Update the matching client Secret with `make secrets-edit FILE=...`. The
-   Secrets are `postgres-s3`, `mariadb-s3`, `valkey-s3`,
-   `elasticsearch-s3-keystore`, and `longhorn-backup-credentials`.
+2. Update the matching `*_s3_*` keys in
+   `config/secrets/secrets.sops.yaml` with `make secrets-edit FILE=...`.
 3. Run `make garage-init`. It creates the new key and grants it the bucket.
-   Commit the Secret change.
+   Commit the secrets change.
 4. Confirm the backup client works: run `make s3-check` and wait for the next
    scheduled backup.
 5. Delete the old key from Garage so it can no longer reach the bucket:
@@ -230,7 +241,7 @@ The RPC secret authenticates Garage nodes to each other, not clients. Rotate it
 during a maintenance window:
 
 1. Generate a new value with `openssl rand -hex 32`.
-2. Update `kubernetes/infrastructure/services/garage/rpc-secret.sops.yaml` with
+2. Update `garage_rpc_secret` in `config/secrets/secrets.sops.yaml` with
    `make secrets-edit FILE=...` and reconcile.
 3. Restart the DaemonSet so every pod reads the new value:
    `kubectl -n garage rollout restart ds/garage`.

@@ -9,8 +9,8 @@ TF_BIN=${TF:-tofu}
 failures=0
 tmp=$(mktemp)
 tmp_infra=$(mktemp)
-tmp_secret=$(mktemp)
-trap 'rm -f "$tmp" "$tmp_infra" "$tmp_secret"' EXIT
+tmp_secrets=$(mktemp)
+trap 'rm -f "$tmp" "$tmp_infra" "$tmp_secrets"' EXIT
 
 pass() { printf 'PASS  %s\n' "$1"; }
 fail() {
@@ -95,28 +95,31 @@ else
 fi
 
 echo "==> Kubernetes manifests"
-encrypted_count=$(find kubernetes -name '*.sops.yaml' | wc -l)
-if [[ "$encrypted_count" -eq 0 ]]; then
-  skip "kustomize builds (run 'make secrets-init' to create the encrypted manifests)"
-else
-  for dir in \
-    kubernetes/infrastructure/controllers \
-    kubernetes/infrastructure/services \
-    kubernetes/apps; do
-    if kubectl kustomize "$dir" >/dev/null 2>"$tmp"; then
-      pass "kustomize $dir"
-    else
-      cat "$tmp"
-      fail "kustomize $dir"
-    fi
-  done
-fi
+for dir in \
+  kubernetes/infrastructure/controllers \
+  kubernetes/infrastructure/services \
+  kubernetes/apps; do
+  if kubectl kustomize "$dir" >/dev/null 2>"$tmp"; then
+    pass "kustomize $dir"
+  else
+    cat "$tmp"
+    fail "kustomize $dir"
+  fi
+done
 if [[ -f config/gitops/settings.sops.yaml ]]; then
   if kubectl kustomize config/gitops >/dev/null 2>"$tmp"; then
     pass "kustomize config/gitops"
   else
     cat "$tmp"
     fail "kustomize config/gitops"
+  fi
+fi
+if [[ -f config/secrets/secrets.sops.yaml ]]; then
+  if kubectl kustomize config/secrets >/dev/null 2>"$tmp"; then
+    pass "kustomize config/secrets"
+  else
+    cat "$tmp"
+    fail "kustomize config/secrets"
   fi
 fi
 
@@ -134,7 +137,7 @@ else
   fail "Talos render"
 fi
 
-echo "==> settings placeholders"
+echo "==> settings and secrets placeholders"
 settings_sops=config/gitops/settings.sops.yaml
 settings_example=config/gitops/settings.sops.yaml.example
 settings_file=""
@@ -148,9 +151,28 @@ elif [[ -f "$settings_example" ]]; then
   settings_label=settings.sops.yaml.example
 fi
 
-if [[ -n "$settings_file" ]]; then
-  keys=$(awk '/^stringData:/{found=1;next} found && /^[^[:space:]]/{found=0} found' "$settings_file" |
-    sed -n 's/^[[:space:]]*\([A-Za-z0-9_][A-Za-z0-9_]*\):.*/\1/p' | sort -u)
+secrets_sops=config/secrets/secrets.sops.yaml
+secrets_example=config/secrets/secrets.sops.yaml.example
+secrets_file=""
+if [[ -f "$secrets_sops" ]] && command -v sops >/dev/null 2>&1 &&
+  sops -d "$secrets_sops" >"$tmp_secrets" 2>/dev/null; then
+  secrets_file=$tmp_secrets
+elif [[ -f "$secrets_example" ]]; then
+  secrets_file=$secrets_example
+fi
+
+extract_keys() {
+  awk '/^stringData:/{found=1;next} found && /^[^[:space:]]/{found=0} found' "$1" |
+    sed -n 's/^[[:space:]]*\([A-Za-z0-9_][A-Za-z0-9_]*\):.*/\1/p' | sort -u
+}
+
+settings_keys=""
+[[ -n "$settings_file" ]] && settings_keys=$(extract_keys "$settings_file")
+secrets_keys=""
+[[ -n "$secrets_file" ]] && secrets_keys=$(extract_keys "$secrets_file")
+all_keys=$(printf '%s\n%s\n' "$settings_keys" "$secrets_keys" | sed '/^$/d' | sort -u)
+
+if [[ -n "$all_keys" ]]; then
   vars=$({
     grep -rhoE '\$\{[A-Za-z0-9_]+\}' kubernetes \
       --include='*.yaml' --exclude='*.example' --exclude='*.sops.yaml'
@@ -159,27 +181,31 @@ if [[ -n "$settings_file" ]]; then
   } | tr -d '${}' | sort -u)
   missing=""
   for var in $vars; do
-    if ! printf '%s\n' "$keys" | grep -qx "$var"; then
+    if ! printf '%s\n' "$all_keys" | grep -qx "$var"; then
       missing+=" $var"
     fi
   done
   if [[ -z "$missing" ]]; then
-    pass "all \${placeholder} values exist in $settings_label"
+    pass "all \${placeholder} values exist in settings or secrets"
   else
-    printf 'missing settings keys:%s\n' "$missing"
-    fail "settings placeholders"
+    printf 'missing settings or secrets keys:%s\n' "$missing"
+    fail "settings or secrets placeholders"
   fi
 else
-  skip "settings placeholder check (no example or decryptable settings file)"
+  skip "placeholder check (no settings or secrets file)"
+fi
+
+documented=""
+if [[ -n "$settings_file" || -n "$secrets_file" ]]; then
+  documented=$(grep -oE '^\| `[A-Za-z0-9_]+`' docs/configuration.md |
+    sed 's/^| `//;s/`$//' | sort -u)
 fi
 
 echo "==> settings coverage"
 if [[ -n "$settings_file" ]]; then
   undocumented=""
   unused=""
-  documented=$(grep -oE '^\| `[A-Za-z0-9_]+`' docs/configuration.md |
-    sed 's/^| `//;s/`$//' | sort -u)
-  for key in $keys; do
+  for key in $settings_keys; do
     if ! printf '%s\n' "$documented" | grep -qx "$key"; then
       undocumented+=" $key"
     fi
@@ -200,6 +226,32 @@ if [[ -n "$settings_file" ]]; then
   fi
 else
   skip "settings coverage (no settings file)"
+fi
+
+echo "==> secrets coverage"
+if [[ -n "$secrets_file" ]]; then
+  undocumented=""
+  unused=""
+  for key in $secrets_keys; do
+    if ! printf '%s\n' "$documented" | grep -qx "$key"; then
+      undocumented+=" $key"
+    fi
+    if ! grep -rqF "\${$key}" kubernetes 2>/dev/null; then
+      unused+=" $key"
+    fi
+  done
+  if [[ -z "$undocumented" ]]; then
+    pass "every secret key is documented"
+  else
+    fail "secret keys missing from docs/configuration.md:$undocumented"
+  fi
+  if [[ -z "$unused" ]]; then
+    pass "every secret key is used"
+  else
+    fail "secret keys not used by any manifest:$unused"
+  fi
+else
+  skip "secrets coverage (no secrets file)"
 fi
 
 echo "==> configuration consistency"
@@ -258,24 +310,6 @@ if [[ -n "$infra_file" && -n "$settings_file" ]]; then
     pass "S3 endpoint and region come from settings"
   fi
 
-  hardcoded=""
-  checked=0
-  for secret in \
-    kubernetes/infrastructure/controllers/longhorn/longhorn-backup-credentials.sops.yaml \
-    kubernetes/infrastructure/services/postgres/credentials.sops.yaml; do
-    [[ -f "$secret" ]] || continue
-    command -v sops >/dev/null 2>&1 || continue
-    sops -d "$secret" >"$tmp_secret" 2>/dev/null || continue
-    checked=$((checked + 1))
-    if grep -E '^[[:space:]]*(AWS_ENDPOINTS|AWS_REGION|region):[[:space:]]*(https?://|[a-z]{2}-[a-z]+-[0-9])' "$tmp_secret" | grep -vFq '${'; then
-      hardcoded+=" $secret"
-    fi
-  done
-  if [[ -n "$hardcoded" ]]; then
-    fail "S3 endpoint or region is hardcoded in:$hardcoded"
-  elif [[ "$checked" -gt 0 ]]; then
-    pass "decrypted S3 credentials use settings placeholders"
-  fi
 else
   skip "configuration consistency (missing example or encrypted config)"
 fi

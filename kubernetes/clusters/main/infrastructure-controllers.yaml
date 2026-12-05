@@ -11,6 +11,7 @@ spec:
   wait: true
   dependsOn:
     - name: cluster-settings
+    - name: cluster-secrets
   path: ./kubernetes/infrastructure/controllers
   sourceRef:
     kind: GitRepository
@@ -23,3 +24,5 @@ spec:
     substituteFrom:
       - kind: Secret
         name: cluster-settings
+      - kind: Secret
+        name: cluster-secrets

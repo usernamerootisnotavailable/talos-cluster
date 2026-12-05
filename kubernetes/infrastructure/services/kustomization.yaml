@@ -6,27 +6,27 @@ resources:
   - tls/cluster-issuer.yaml
   - tls/wildcard-certificate.yaml
   - traefik/helmrelease.yaml
-  - external-dns/tsig-secret.sops.yaml
+  - external-dns/tsig-secret.yaml
   - external-dns/helmrelease.yaml
   - garage/crd-garagenodes.yaml
   - garage/nginx-configmap.yaml
-  - garage/rpc-secret.sops.yaml
+  - garage/rpc-secret.yaml
   - garage/helmrelease.yaml
   - garage/s3-certificate.yaml
   - garage/s3-public-service.yaml
-  - postgres/credentials.sops.yaml
+  - postgres/credentials.yaml
   - postgres/object-store.yaml
   - postgres/cluster.yaml
   - postgres/scheduled-backup.yaml
-  - mariadb/credentials.sops.yaml
+  - mariadb/credentials.yaml
   - mariadb/mariadb.yaml
   - mariadb/database.yaml
   - mariadb/user.yaml
   - mariadb/grant.yaml
   - mariadb/physical-backup.yaml
-  - elasticsearch/s3-keystore.sops.yaml
+  - elasticsearch/s3-keystore.yaml
   - elasticsearch/elasticsearch.yaml
   - elasticsearch/snapshot-setup-cronjob.yaml
-  - valkey/credentials.sops.yaml
+  - valkey/credentials.yaml
   - valkey/helmrelease.yaml
   - valkey/backup-cronjob.yaml

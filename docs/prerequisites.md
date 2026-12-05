@@ -84,7 +84,7 @@ DNS:Edit
 ```
 
 The token belongs in
-`kubernetes/infrastructure/controllers/cert-manager/cloudflare-api-token.sops.yaml`.
+`config/secrets/secrets.sops.yaml` under `cloudflare_api_token`.
 The zone must already exist in the Cloudflare account. ACME does not need a
 public A record for the ingress hostname. ExternalDNS writes only to
 Technitium, so public Cloudflare records are unchanged.
@@ -105,7 +105,7 @@ the DNS server:
 
 Set `technitium_dns_host` and `external_dns_tsig_key_name` in the GitOps
 settings Secret, and put the TSIG secret in
-`kubernetes/infrastructure/services/external-dns/tsig-secret.sops.yaml`.
+`config/secrets/secrets.sops.yaml` under `external_dns_tsig_secret`.
 The zone keeps its `this-server` forwarder, so names without a local record
 still resolve through public DNS.
 

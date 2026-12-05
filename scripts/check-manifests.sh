@@ -36,6 +36,7 @@ EOF
 for dir in \
   kubernetes/clusters/main \
   config/gitops \
+  config/secrets \
   kubernetes/infrastructure/controllers \
   kubernetes/infrastructure/services \
   kubernetes/apps; do

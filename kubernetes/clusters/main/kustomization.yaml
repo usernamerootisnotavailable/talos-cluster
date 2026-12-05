@@ -3,6 +3,7 @@ kind: Kustomization
 resources:
   - flux-system
   - cluster-settings.yaml
+  - cluster-secrets.yaml
   - infrastructure-controllers.yaml
   - infrastructure-services.yaml
   - apps.yaml

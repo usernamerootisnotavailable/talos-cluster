@@ -150,12 +150,14 @@ the namespace must be changed to privileged.
 
 ## GitOps layout
 
-Flux is installed with `flux bootstrap github`. It reconciles four
+Flux is installed with `flux bootstrap github`. It reconciles five
 Kustomizations in order:
 
 ```
 cluster-settings   Secret/cluster-settings from config/gitops/settings.sops.yaml
+cluster-secrets    Secret/cluster-secrets from config/secrets/secrets.sops.yaml
        |
+       v
 infra-controllers  namespaces, HelmRepositories, MetalLB, cert-manager,
        |           Longhorn, CNPG, Barman plugin, MariaDB operator, ECK,
        |           metrics-server
@@ -167,12 +169,12 @@ infra-services     pool and advertisement, ClusterIssuer, wildcard Certificate,
 apps               demo whoami application
 ```
 
-Every Kustomization that carries encrypted manifests declares
-`decryption.provider: sops` with the `sops-age` Secret. `infra-controllers`,
-`infra-services` and `apps` receive `cluster-settings` through
-`postBuild.substituteFrom`. A change to the settings Secret does not
-automatically re-run dependents, so the repository provides
-`make flux-reconcile` to replay the chain.
+The `cluster-settings` and `cluster-secrets` Kustomizations declare
+`decryption.provider: sops` with the `sops-age` Secret. `infra-controllers` and
+`infra-services` receive both Secrets through `postBuild.substituteFrom`; `apps`
+receives `cluster-settings`. A change to either Secret does not automatically
+re-run dependents, so the repository provides `make flux-reconcile` to replay
+the chain.
 
 HelmReleases live in the `flux-system` namespace and use `targetNamespace` to
 place workloads. This keeps cross-release `dependsOn` references simple:
@@ -278,8 +280,9 @@ and proxies to `127.0.0.1:3900`. This keeps the dedicated S3 VIP, avoids a
 decryption hop on the cluster network, and reuses cert-manager.
 
 S3 credentials are per client. Each backup client has its own key, scoped to its
-own bucket by `make garage-init`. The client Secret is the source of truth; the
-keys are imported once and keep their values across re-runs.
+own bucket by `make garage-init`. `config/secrets/secrets.sops.yaml` is the
+source of truth; Flux substitutes it into each client Secret, and the keys are
+imported once and keep their values across re-runs.
 
 ECK without StackConfigPolicy. Snapshot lifecycle policies through
 `StackConfigPolicy` require an Enterprise license. The CronJob uses the public

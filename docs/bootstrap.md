@@ -33,13 +33,7 @@ on save.
 ```bash
 make secrets-edit FILE=config/infrastructure.sops.yaml
 make secrets-edit FILE=config/gitops/settings.sops.yaml
-make secrets-edit FILE=kubernetes/infrastructure/controllers/cert-manager/cloudflare-api-token.sops.yaml
-make secrets-edit FILE=kubernetes/infrastructure/services/external-dns/tsig-secret.sops.yaml
-make secrets-edit FILE=kubernetes/infrastructure/controllers/longhorn/longhorn-backup-credentials.sops.yaml
-make secrets-edit FILE=kubernetes/infrastructure/services/postgres/credentials.sops.yaml
-make secrets-edit FILE=kubernetes/infrastructure/services/mariadb/credentials.sops.yaml
-make secrets-edit FILE=kubernetes/infrastructure/services/elasticsearch/s3-keystore.sops.yaml
-make secrets-edit FILE=kubernetes/infrastructure/services/valkey/credentials.sops.yaml
+make secrets-edit FILE=config/secrets/secrets.sops.yaml
 ```
 
 Minimum changes:
@@ -49,24 +43,27 @@ Minimum changes:
   outside the DHCP range.
 - Domain (also sets the S3 hostname `s3.<domain>`), ACME email, ingress VIP,
   S3 VIP.
-- Leave the `${domain}` and `${s3_region}` placeholders in the Longhorn Secret
-  and in `postgres-s3`. Flux fills them from the settings Secret; edit the
-  access keys and database passwords as usual.
-- The Technitium TSIG secret. It must match the key name and HMAC secret you
-  created in the [Technitium DNS policy](prerequisites.md#dns).
+- Do not edit the per-service Secret templates under `kubernetes/`. They
+  contain `${...}` placeholders that Flux fills from the settings and secrets
+  Secrets.
+- The Technitium TSIG secret in `config/secrets/secrets.sops.yaml`. It must
+  match the key name and HMAC secret you created in the
+  [Technitium DNS policy](prerequisites.md#dns).
 - `garage_capacity`, the per-node capacity used by `make garage-init`. The
   default 450G leaves room for metadata and snapshots on the 500 GB disk.
-- All passwords and the five S3 client keys. A Garage access key ID starts with
-  `GK` followed by 24 hex characters; the secret can be 64 hex characters.
-  Generate a pair with:
+- All passwords and the five S3 client keys in
+  `config/secrets/secrets.sops.yaml`. A Garage access key ID starts with `GK`
+  followed by 24 hex characters; the secret can be 64 hex characters. Generate
+  a pair with:
 
   ```bash
   printf 'GK%s\n' "$(openssl rand -hex 12)"
   openssl rand -hex 32
   ```
 
-  Put both values in the matching client Secret. `make garage-init` imports
-  them into Garage later and refuses the all-zero example values.
+  Put each pair in the matching `*_s3_*` keys in
+  `config/secrets/secrets.sops.yaml`. `make garage-init` imports them into
+  Garage later and refuses all-zero values.
 - `talos.schematic_id` is filled in by the next step, leave the placeholder.
 
 Do not leave any `REPLACE_WITH_...` or all-zero value in place. The placeholder
@@ -203,8 +200,8 @@ Watch reconciliation from another terminal:
 flux get kustomizations -w
 ```
 
-The expected order is `cluster-settings`, `infra-controllers`,
-`infra-services`, `apps`. The controllers layer can take several minutes because
+The expected order is `cluster-settings`, `cluster-secrets`,
+`infra-controllers`, `infra-services`, `apps`. The controllers layer can take several minutes because
 it waits for MetalLB, cert-manager, Longhorn, metrics-server, and the three
 database operators.
 
@@ -212,7 +209,7 @@ Common first-run failures:
 
 | Symptom | Likely cause |
 | --- | --- |
-| `cluster-settings` fails to decrypt | `sops-age` Secret missing or contains the wrong key |
+| `cluster-settings` or `cluster-secrets` fails to decrypt | `sops-age` Secret missing or contains the wrong key |
 | `infra-controllers` fails on a namespace | A leftover object from a previous install |
 | HelmRelease not ready | Pods cannot schedule or pull images; inspect `kubectl describe` |
 | Post-build substitution error | A `${placeholder}` without a settings key; run `make check` |

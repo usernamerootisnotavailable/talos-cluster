@@ -25,8 +25,8 @@ operator documentation.
    apply-config`, `talosctl bootstrap`, or `s3-check` against a live system
    unless the user explicitly asks. They mutate infrastructure.
 8. Do not run `git push`, `git commit` or rewrite history unless asked.
-9. Keep the layering: settings Secret, then controllers, then services, then
-   apps. A new workload that needs a CRD goes in `infrastructure/services`; the
+9. Keep the layering: settings and secrets Secrets, then controllers, then
+   services, then apps. A new workload that needs a CRD goes in `infrastructure/services`; the
    operator that provides the CRD goes in `infrastructure/controllers`.
 10. Update the version table in `README.md` and `docs/configuration.md` when a
     chart or image version changes.
@@ -43,6 +43,8 @@ operator documentation.
 | `config/infrastructure.sops.yaml` | Encrypted real topology (user-generated) |
 | `config/gitops/settings.sops.yaml.example` | Template for the GitOps settings Secret |
 | `config/gitops/settings.sops.yaml` | Encrypted GitOps settings (user-generated) |
+| `config/secrets/secrets.sops.yaml.example` | Template for all user-supplied secrets |
+| `config/secrets/secrets.sops.yaml` | Encrypted secrets (user-generated) |
 | `terraform/` | OpenTofu VM definitions and inventory writer |
 | `talos/schematic.yaml` | Image Factory extensions |
 | `talos/patches/*.tmpl` | Machine config patch templates rendered by `scripts/talos-config.sh` |
@@ -101,9 +103,9 @@ operator documentation.
   from its Secret. Garage keys are bucket-scoped and there is no IAM or admin
   key. The buckets have no versioning and no Object Lock; backups are mutable,
   and off-site restic is the only immutability layer.
-- Flux substitutions come from the decrypted `cluster-settings` Secret. A
-  settings change requires `make flux-reconcile`; dependents do not re-run on
-  their own.
+- Flux substitutions come from the decrypted `cluster-settings` and
+  `cluster-secrets` Secrets. A change to either requires `make flux-reconcile`;
+  dependents do not re-run on their own.
 - ExternalDNS (chart 1.24.0) watches IngressRoutes through the
   `traefik-proxy` source and annotated LoadBalancer Services through the
   `service` source, and writes A records to the Technitium Forwarder zone
@@ -142,10 +144,10 @@ make kubeconfig
 2. `bash -n scripts/*.sh`.
 3. `make check` — runs the manifest build with stubbed secrets, cross-file
    config checks, and the offline Talos render. It does not need an age key;
-   placeholders and consistency checks use `settings.sops.yaml.example` and
-   `infrastructure.sops.yaml.example` when no encrypted files are available.
+   placeholders and consistency checks use the `*.sops.yaml.example` files when
+   no encrypted files are available.
 4. `scripts/check-manifests.sh` builds `clusters/main`, `config/gitops`,
-   `controllers`, `services`, and `apps`; `scripts/check-talos.sh` renders a
+   `config/secrets`, `controllers`, `services`, and `apps`; `scripts/check-talos.sh` renders a
    control-plane and worker config.
 5. For SOPS or lifecycle changes, test in a copy of the repository with a
    throwaway `HOME` and `SOPS_AGE_KEY_FILE`. Never leave the working tree

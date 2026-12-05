@@ -7,6 +7,7 @@
 | Proxmox + Talos topology | `config/infrastructure.sops.yaml` | `scripts/tofu.sh` -> OpenTofu `yamldecode(file(...))` |
 | Talos PKI | `talos/secrets.sops.yaml` | `scripts/talos-config.sh` via `sops exec-file` |
 | GitOps settings | `config/gitops/settings.sops.yaml` | Flux `cluster-settings` Kustomization |
+| User secrets | `config/secrets/secrets.sops.yaml` | Flux `cluster-secrets` Kustomization |
 | Per-service secrets | `kubernetes/**/**.sops.yaml` | Flux Kustomizations with `decryption` |
 
 Terraform reads the YAML directly and writes `build/talos/cluster.env` plus
@@ -50,10 +51,11 @@ make garage-init
 ```
 GitRepository/flux-system
 └── Kustomization/flux-system (bootstrap)
-    └── Kustomization/cluster-settings (decrypt settings Secret)
-        └── Kustomization/infra-controllers (wait=true)
-            └── Kustomization/infra-services
-                └── Kustomization/apps
+    ├── Kustomization/cluster-settings (decrypt settings Secret)
+    ├── Kustomization/cluster-secrets (decrypt secrets Secret)
+    └── Kustomization/infra-controllers (depends on both, wait=true)
+        └── Kustomization/infra-services
+            └── Kustomization/apps
 ```
 
 HelmReleases are all in `flux-system` with `targetNamespace`. `dependsOn` is
@@ -92,12 +94,12 @@ namespace; the DNS server is outside the cluster.
   baseline forbids; its containers stay hardened (all capabilities dropped,
   read-only root, unprivileged nginx sidecar). `elasticsearch` is baseline
   because mmap is disabled and ECK's init containers are unprivileged.
-- Every `${...}` token in `kubernetes/**/*.yaml` has a key in the settings
-  Secret. `scripts/check.sh` enforces this after decryption.
-- The settings Secret is in `flux-system`; components read it through
-  `postBuild.substituteFrom`.
-- The `cluster-settings` Kustomization must not consume the Secret it applies.
-  That is why it exists as a separate Kustomization.
+- Every `${...}` token in `kubernetes/**/*.yaml` has a key in the settings or
+  secrets Secret. `scripts/check.sh` enforces this after decryption.
+- The settings and secrets Secrets are in `flux-system`; components read them
+  through `postBuild.substituteFrom`.
+- The `cluster-settings` and `cluster-secrets` Kustomizations must not consume
+  the Secrets they apply. That is why they are separate Kustomizations.
 - SOPS files never appear in the repo without encryption.
 
 ## External dependencies and failure modes

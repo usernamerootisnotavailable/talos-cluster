@@ -5,10 +5,10 @@ resources:
   - repositories.yaml
   - metallb/helmrelease.yaml
   - cert-manager/helmrelease.yaml
-  - cert-manager/cloudflare-api-token.sops.yaml
+  - cert-manager/cloudflare-api-token.yaml
   - longhorn/helmrelease.yaml
   - longhorn/storageclass-db.yaml
-  - longhorn/longhorn-backup-credentials.sops.yaml
+  - longhorn/longhorn-backup-credentials.yaml
   - cnpg/helmrelease.yaml
   - cnpg/plugin-barman-cloud.yaml
   - mariadb-operator/helmrelease-crds.yaml

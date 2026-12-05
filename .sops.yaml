@@ -6,12 +6,12 @@
 # Rules:
 #   * config/ and talos/ provisioning files are plain configuration documents,
 #     so every scalar value is encrypted.
-#   * config/gitops/ holds Kubernetes manifests (the settings Secret), so only
+#   * config/gitops/ and config/secrets/ hold Kubernetes manifests, so only
 #     data/stringData is encrypted and kustomize can still read kind and
 #     metadata.
 #   * Other Kubernetes manifests follow the same data/stringData rule.
 creation_rules:
-  - path_regex: ^config/gitops/.*\.sops\.yaml$
+  - path_regex: ^config/(gitops|secrets)/.*\.sops\.yaml$
     encrypted_regex: ^(data|stringData)$
     age: REPLACE_WITH_YOUR_AGE_PUBLIC_KEY
   - path_regex: ^(config|talos)/.*\.sops\.yaml$

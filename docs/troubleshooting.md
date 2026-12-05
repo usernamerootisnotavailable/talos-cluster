@@ -104,6 +104,7 @@ kubectl -n flux-system create secret generic sops-age \
   --from-file=age.agekey="$SOPS_AGE_KEY_FILE" \
   --dry-run=client -o yaml | kubectl apply -f -
 flux reconcile kustomization cluster-settings --with-source
+flux reconcile kustomization cluster-secrets --with-source
 ```
 
 If the age key is post-quantum (`AGE-SECRET-KEY-PQ-`), Flux 2.10 cannot read it.
@@ -116,9 +117,10 @@ Generate a classic key with `age-keygen -pq=false`, update `.sops.yaml`, run
 variable 'foo' not found
 ```
 
-A manifest uses `${foo}` but the settings Secret has no key `foo`. Add it to
-`config/gitops/settings.sops.yaml`, commit, push, reconcile. `make check` finds
-this before Flux does when the settings file is decryptable.
+A manifest uses `${foo}` but neither the settings nor the secrets Secret has a
+key `foo`. Add it to `config/gitops/settings.sops.yaml` or
+`config/secrets/secrets.sops.yaml`, commit, push, reconcile. `make check` finds
+this before Flux does when the encrypted files are decryptable.
 
 ### HelmRelease stays not ready
 
