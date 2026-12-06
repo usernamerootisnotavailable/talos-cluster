@@ -47,10 +47,16 @@ spec:
         apiBindAddr: "127.0.0.1:3903"
       s3:
         api:
-          bindAddr: "0.0.0.0:3900"
+          # Keep the S3 API on loopback. The nginx sidecar is the only entry
+          # point; the chart's ClusterIP Service would otherwise expose plain
+          # HTTP S3 to every pod and bypass the TLS terminator.
+          bindAddr: "127.0.0.1:3900"
           region: ${s3_region}
           # Path-style addressing only; Ente and Seafile are configured for it.
           rootDomain: ""
+        web:
+          # The web API has no consumer here; keep it on loopback as well.
+          bindAddr: "127.0.0.1:3902"
     # The 500 GB worker disk is mounted at /var/mnt/garage, where Garage keeps
     # its data and metadata.
     persistence:
