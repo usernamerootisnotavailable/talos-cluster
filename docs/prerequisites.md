@@ -18,6 +18,9 @@ repository was built and validated with.
 `make tools` checks the list. `make check` runs static validation and does not
 need Proxmox access.
 
+Optional for the runbook commands: `aws` (S3 examples), `jq` (JSON formatting),
+and `longhornctl` (Longhorn disk resize). `make tools` does not require them.
+
 ## Proxmox
 
 - Proxmox VE 8 or 9 with API access enabled.
@@ -31,8 +34,10 @@ need Proxmox access.
 - A datastore for VM disks. The example uses `local-lvm` for both OS and data
   disks; set `data_datastore_id` separately if the 500 GB disks live elsewhere.
 - A bridge and optional VLAN tag for the management network.
-- DHCP on that network while the VMs are in maintenance mode. The bootstrap
-  scripts read the maintenance address from the QEMU guest agent.
+- DHCP reservations for the six node addresses, or long leases. The VMs use
+  DHCP and Terraform reads the leased address from the QEMU guest agent; keep
+  each lease stable so the inventory does not go stale. The DHCP server must
+  hand out the Technitium address as DNS.
 - The VM IDs in the configuration must be free, or the names must be new.
 - Correct time on the Proxmox host. Talos needs a roughly correct clock before
   it can validate certificates.
@@ -92,9 +97,9 @@ Technitium, so public Cloudflare records are unchanged.
 ## DNS
 
 ExternalDNS creates app records and the `s3.<domain>` record in a Technitium
-Forwarder zone. The Talos nameservers must use Technitium for `<domain>` so pods
-can resolve the S3 endpoint. Before the cluster can publish records, configure
-the DNS server:
+Forwarder zone. The DHCP server must hand the Technitium address to the nodes as
+DNS so pods can resolve the S3 endpoint. Before the cluster can publish records,
+configure the DNS server:
 
 1. Create a TSIG key named `external-dns` with HMAC-SHA256.
 2. In the `${domain}` Forwarder zone, allow dynamic updates and add a security
@@ -109,8 +114,8 @@ settings Secret, and put the TSIG secret in
 The zone keeps its `this-server` forwarder, so names without a local record
 still resolve through public DNS.
 
-Do not place the ingress VIP, the S3 VIP, the API VIP, or any node address
-inside the DHCP pool.
+Do not place the ingress VIP, the S3 VIP, or the API VIP inside the DHCP pool.
+Keep the six node leases stable; reservations are recommended.
 
 ## GitHub
 
@@ -140,5 +145,5 @@ cannot read them, and `secrets-init` refuses to continue with one.
 | Proxmox CPU | 3 x 4 vCPU control planes + 3 x 6 vCPU workers = 30 vCPU allocated |
 | Proxmox memory | 3 x 4 GiB + 3 x 24 GiB = 84 GiB allocated |
 | Datastore space | 6 x 40 GB OS + 3 x 100 GB Longhorn + 3 x 500 GB Garage |
-| Network | 6 node addresses, 1 API VIP, 1 ingress VIP, 1 S3 VIP, DHCP for bootstrap |
+| Network | 6 DHCP reservations, 1 API VIP, 1 ingress VIP, 1 S3 VIP |
 | Cloudflare | One zone, one scoped API token |

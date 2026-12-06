@@ -8,12 +8,13 @@
 | Talos PKI | `talos/secrets.sops.yaml` | `scripts/talos-config.sh` via `sops exec-file` |
 | GitOps settings | `config/gitops/settings.sops.yaml` | Flux `cluster-settings` Kustomization |
 | User secrets | `config/secrets/secrets.sops.yaml` | Flux `cluster-secrets` Kustomization |
-| Per-service secrets | `kubernetes/**/**.sops.yaml` | Flux Kustomizations with `decryption` |
+| Per-service Secret templates | `kubernetes/**/*.yaml` | Flux `postBuild.substituteFrom` |
 
 Terraform reads the YAML directly and writes `build/talos/cluster.env` plus
 `build/talos/inventory/<node>.env`. The Talos scripts never parse Terraform
-state or JSON; they source those env files. `INVENTORY_DIR` and `CLUSTER_ENV`
-can override the paths for offline tests.
+state or JSON; they source those env files. `scripts/talos-config.sh` accepts
+`INVENTORY_DIR` and `CLUSTER_ENV` overrides for offline tests;
+`scripts/label-workers.sh` accepts `INVENTORY_DIR`.
 
 `scripts/tofu.sh` passes `-var config_file=<temp file>`. OpenTofu stores resource
 attributes from that file, not the file itself, and does not persist input
@@ -29,9 +30,10 @@ make tf-apply
 make talos-config
   -> sops exec-file talos/secrets.sops.yaml
   -> talos-config.sh copies FIFO to temp file
-  -> per node: discover interface -> render patches -> gen config
+  -> per control plane: discover interface for the VIP, render patches, gen config
 make talos-apply
-  -> talosctl apply-config --insecure to NODE_DHCP_IP
+  -> wait for the maintenance API at NODE_IP (the DHCP reservation)
+  -> talosctl apply-config --insecure to NODE_IP
   -> wait for NODE_IP
 make talos-bootstrap
   -> talosctl bootstrap on first control plane
@@ -69,7 +71,9 @@ namespace; the DNS server is outside the cluster.
 
 ## Invariants
 
-- API VIP and ingress VIP are not node addresses and are outside DHCP.
+- Node addresses come from DHCP and are read from the QEMU guest agent into
+  `build/talos/inventory`. The API VIP, ingress VIP and S3 VIP are outside the
+  DHCP pool.
 - Every worker has `scsi0` OS, `scsi1` Longhorn, `scsi2` Garage. The Talos
   selectors match the Proxmox disk serials (`talos-longhorn`, `talos-garage`)
   through the `/dev/disk/by-id` symlink, not `/dev/sd*`.
@@ -108,7 +112,7 @@ namespace; the DNS server is outside the cluster.
 | --- | --- | --- |
 | Proxmox API | token, network, task timeout | `make tf-apply` fails; VMs may be partially created |
 | Image Factory | unavailable, wrong schematic | ISO download fails or extension missing; Longhorn/agent break |
-| DHCP | absent on management network | maintenance mode unreachable; bootstrap stops |
+| DHCP | no reservation, wrong MAC or VLAN | node not reachable at `NODE_IP`; bootstrap stops |
 | Cloudflare | token scope, API outage | wildcard and S3 certificates do not renew |
 | Technitium DNS | TSIG mismatch, zone policy, server down | app records are not created or updated; public fallthrough is unaffected |
 | GitHub | token, repo permissions | `flux bootstrap` fails |
@@ -141,7 +145,7 @@ namespace; the DNS server is outside the cluster.
 | Disk identity (serials) | `config/infrastructure.sops.yaml.example` + encrypted copy, `terraform/main.tf`, `talos/patches/worker.yaml.tmpl` |
 | Talos version | encrypted infrastructure file, `README.md` version table |
 | Image extensions | `talos/schematic.yaml`, then `make schematic` |
-| Static networking / hostname / VIP | `talos/patches/*.tmpl` + `scripts/talos-config.sh` |
+| Hostname / API VIP | `talos/patches/*.tmpl` + `scripts/talos-config.sh` |
 | Worker role labels | `scripts/label-workers.sh` + `Makefile` `workers-label` |
 | Namespace admission labels | `kubernetes/infrastructure/controllers/namespaces.yaml` |
 | Database storage class | `kubernetes/infrastructure/controllers/longhorn/storageclass-db.yaml`, `storage_class_db` in settings |

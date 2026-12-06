@@ -7,11 +7,10 @@ TF ?= tofu
 SOPS ?= sops
 CONFIG ?= config/infrastructure.sops.yaml
 TALOS_SECRETS ?= talos/secrets.sops.yaml
-CLUSTER_DIR := kubernetes/clusters/main
 BUILD := build
 export SOPS_AGE_KEY_FILE ?= $(HOME)/.config/sops/age/keys.txt
 
-.PHONY: help tools build-dirs secrets-init secrets-edit secrets-rotate garage-init s3-check schematic \
+.PHONY: help tools build-dirs secrets-init secrets-rotate garage-init s3-check schematic \
 	tf-init tf-plan tf-apply tf-destroy talos-config talos-apply talos-bootstrap \
 	kubeconfig workers-label flux-bootstrap flux-reconcile \
 	smoke-test check check-manifests check-talos clean
@@ -21,8 +20,9 @@ help:
 	  'Talos cluster on Proxmox' \
 	  '' \
 	  'Setup:' \
-	  '  make secrets-init                 generate the age key (if missing), encrypt examples, generate Talos secrets' \
-	  '  make secrets-edit FILE=<path>     edit one encrypted file with $EDITOR' \
+	  '  make tools                        check that the required CLIs are installed' \
+	  '  make secrets-init                 generate the age key, encrypt examples, generate local secrets and Talos PKI' \
+	  '  make secrets-rotate               re-encrypt all SOPS files after changing the age recipient' \
 	  '  make schematic                    register talos/schematic.yaml and store the returned ID' \
 	  '' \
 	  'Provision:' \
@@ -33,7 +33,7 @@ help:
 	  '' \
 	  'Talos:' \
 	  '  make talos-config                 render per-node machine configs from the TF inventory' \
-	  '  make talos-apply                  apply configs, install Talos, wait for static addresses' \
+	  '  make talos-apply                  apply configs, install Talos, wait for the reserved address' \
 	  '  make talos-bootstrap              bootstrap etcd and fetch talosconfig/kubeconfig' \
 	  '  make kubeconfig                   refresh build/kubeconfig' \
 	  '  make workers-label                apply node-role.kubernetes.io/worker (cluster admin)' \
@@ -48,6 +48,10 @@ help:
 	  '  make check-manifests              build Kustomizations with stub secrets' \
 	  '  make check-talos                  render Talos configs offline' \
 	  '' \
+	  'Housekeeping:' \
+	  '  make clean                        remove generated build/ output' \
+	  '  make build-dirs                   create the local build/ directories (internal)' \
+	  '' \
 	  'Configuration:' \
 	  '  CONFIG=$(CONFIG)' \
 	  '  TALOS_SECRETS=$(TALOS_SECRETS)' \
@@ -61,10 +65,6 @@ build-dirs:
 
 secrets-init: tools build-dirs
 	@scripts/secrets-init.sh
-
-secrets-edit:
-	@test -n "$(FILE)" || { echo 'usage: make secrets-edit FILE=<path-to-.sops.yaml>'; exit 1; }
-	@$(SOPS) edit "$(FILE)"
 
 secrets-rotate: tools
 	@scripts/secrets-rotate.sh

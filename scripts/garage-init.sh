@@ -52,7 +52,6 @@ current_version=$(gcli layout show 2>/dev/null | sed -n 's/.*Current cluster lay
 current_version=${current_version:-0}
 layout_text=$(gcli layout show 2>/dev/null || true)
 
-node_ids=()
 zone_index=0
 staged=0
 for line in "${sorted[@]}"; do
@@ -63,7 +62,6 @@ for line in "${sorted[@]}"; do
   id=$(kubectl -n "$ns" exec "$pod" -c garage -- "$garage_bin" -c /etc/garage.toml node id 2>/dev/null |
     grep -oE '[0-9a-f]{64}' | head -n1 || true)
   [[ -n "$id" ]] || die "could not read the Garage node id from $pod"
-  node_ids+=("$id")
 
   if printf '%s\n' "$layout_text" | grep -q "$id"; then
     echo "==> $node ($pod) is already in the layout"

@@ -2,26 +2,24 @@
 
 ## Bootstrap and Talos
 
-### A VM never reports a DHCP address
+### A VM never gets its reserved address
 
-The inventory `NODE_DHCP_IP` is empty and `make talos-config` cannot find the
-node.
+`make talos-apply` cannot reach the node at `NODE_IP`.
 
 1. Open the Proxmox console for the VM. The Talos maintenance screen prints the
    address it received.
-2. If the screen shows no address, the bridge has no DHCP server or the VLAN is
-   wrong.
-3. Confirm the QEMU guest agent is running in the guest. `proxmox.agent` is
-   enabled in OpenTofu, but the Talos ISO must include the
-   `siderolabs/qemu-guest-agent` extension. It is part of `talos/schematic.yaml`,
-   and `talos.installer_image` is derived from the same schematic.
-4. Re-run `make tf-apply` after fixing the network. `local_file` inventory
-   entries refresh with the new address.
+2. If it differs from `NODE_IP`, fix the DHCP lease. Check the MAC address, the
+   VLAN, and that the lease is in the right subnet.
+3. Reboot the VM after the reservation is correct. The maintenance API binds to
+   the address it got at boot.
+4. If the console shows no address, check the bridge, the VLAN and the DHCP
+   server.
 
 ### `make talos-config` cannot discover the interface
 
-Set `talos.interface` in `config/infrastructure.sops.yaml`. In a Proxmox VM with
-a virtio NIC it is usually `eth0`, but it can be `ens18` depending on the machine
+The interface is needed only for the API VIP on control planes. Set
+`talos.interface` in `config/infrastructure.sops.yaml`. In a Proxmox VM with a
+virtio NIC it is usually `eth0`, but it can be `ens18` depending on the machine
 type. The maintenance API shows the real name:
 
 ```bash
@@ -33,6 +31,8 @@ Then re-run `make talos-config`.
 ### `make talos-apply` fails during install
 
 - Check the Proxmox console for the installer error.
+- Confirm the node answers at `NODE_IP`. If it does not, the lease disagrees with
+  the guest-agent address, or the VM did not boot the ISO.
 - Verify the install disk. `talos.install_disk` defaults to `/dev/sda`. If the
   SCSI controller differs, the OS disk may be another device. Use
   `talosctl get disks --insecure -n <maintenance-ip>` to see the real names.
@@ -51,7 +51,7 @@ intact before applying config again.
 
 ### The API VIP does not answer
 
-- Confirm `talos.api_vip` is set and outside the DHCP range.
+- Confirm `talos.api_vip` is set and outside the DHCP pool.
 - Check that all control planes show the VIP owner. `talosctl -n <cp> get links`
   and `talosctl -n <cp> get vip` show the state.
 - Test direct access to port 6443 on a control plane address. If the direct
@@ -71,22 +71,6 @@ export KUBECONFIG=$PWD/build/kubeconfig
 If the cluster was rebuilt from a new secrets bundle, the old kubeconfig and
 talosconfig are invalid. Regenerate both with `make talos-config` and
 `make kubeconfig`.
-
-### `make secrets-init` says the settings Secret moved
-
-The GitOps settings Secret now lives in `config/gitops/`. On a clone from before
-that move, the encrypted file is still under
-`kubernetes/clusters/main/settings/`. Move it before rerunning the script:
-
-```bash
-mkdir -p config/gitops
-git mv kubernetes/clusters/main/settings/settings.sops.yaml \
-  config/gitops/settings.sops.yaml
-make secrets-init
-```
-
-The `cluster-settings` Kustomization now reconciles `./config/gitops`, so the old
-path is never applied.
 
 ## Flux
 
@@ -163,7 +147,8 @@ the speaker is Pending, check the worker role label with
 
 ### `curl` gets connection refused on the VIP
 
-Check that the VIP is inside the subnet and outside DHCP, that the client is on
+Check that the VIP is inside the subnet and outside the DHCP pool, that the
+client is on
 the same L2 segment, and that the MetalLB speaker pod on a worker is Ready. L2
 mode does not cross routers; a client on another subnet needs routing to the VIP.
 
@@ -263,8 +248,8 @@ containers do not need privileged admission, and the Elasticsearch resource
 disables mmap. If you enable mmap with a privileged sysctl init container,
 switch the namespace to privileged.
 
-The namespace manifests in `infrastructure/controllers/namespaces.yaml` set
-these labels. If a namespace was created manually, label it or delete it and let
+The namespace manifests in
+`kubernetes/infrastructure/controllers/namespaces.yaml` set these labels. If a namespace was created manually, label it or delete it and let
 Flux recreate it.
 
 ## Longhorn
@@ -401,8 +386,9 @@ kubectl -n postgres get secret postgres-s3
 kubectl -n flux-system get secret cluster-settings
 ```
 
-A missing `garage_capacity` key fails the script immediately. A pod that cannot
-start usually means the hostPath mount is missing; see the next sections.
+A missing `garage_capacity` key fails the script before it creates the layout,
+after the Garage DaemonSet rollout. A pod that cannot start usually means the
+hostPath mount is missing; see the next sections.
 
 ### The Garage layout shows two nodes or an old node
 
@@ -456,9 +442,10 @@ writes when a node's data directory fills.
 
 ### `make s3-check` fails
 
-The check pod uses the `postgres-s3` and `mariadb-s3` Secrets. Confirm the
-Garage DaemonSet is Ready, the layout contains all three nodes, and the endpoint
-resolves from a pod:
+The check pod reads credentials from the `postgres-s3` and `mariadb-s3` Secrets
+through the temporary `s3-check-creds` Secret. Confirm the Garage DaemonSet is
+Ready, the layout contains all three nodes, and the endpoint resolves from a
+pod:
 
 ```bash
 kubectl -n garage get pods
@@ -471,9 +458,10 @@ bucket isolation means the two keys were granted the wrong bucket; rerun
 `make garage-init` to reapply the grants.
 
 If the pod cannot resolve `s3.<domain>`, the node resolver is not using
-Technitium. Check `nameservers` in the infrastructure file and the Technitium
-forwarder zone. If DNS resolves but the connection times out, check the Service
-source ranges: only the management and pod CIDRs are allowed.
+Technitium. Check that the DHCP server hands out the Technitium address as DNS,
+and check the Technitium forwarder zone. If DNS resolves but the connection
+times out, check the Service source ranges: only the management and pod CIDRs
+are allowed.
 
 ### A bucket is inaccessible after replacing a node
 

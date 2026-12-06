@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Apply the rendered machine configurations to the maintenance-mode nodes.
-# Initial provisioning only: nodes that already answer on their static address
-# are skipped.
+# Initial provisioning only: nodes that already answer on their reserved
+# address are skipped.
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -21,6 +21,22 @@ node_answers() {
   talosctl -e "$ip" -n "$ip" version >/dev/null 2>&1
 }
 
+maintenance_answers() {
+  local ip=$1
+  talosctl --insecure -e "$ip" -n "$ip" version >/dev/null 2>&1
+}
+
+wait_for_maintenance() {
+  local ip=$1
+  for _ in $(seq 1 120); do
+    if maintenance_answers "$ip"; then
+      return 0
+    fi
+    sleep 5
+  done
+  return 1
+}
+
 wait_for_node() {
   local ip=$1
   for _ in $(seq 1 120); do
@@ -35,7 +51,7 @@ wait_for_node() {
 for role in controlplane worker; do
   for node_env in "$inventory_dir"/*.env; do
     [[ -f "$node_env" ]] || continue
-    unset NODE_NAME NODE_ROLE NODE_IP NODE_DHCP_IP NODE_INTERFACE NODE_PROXMOX_NODE
+    unset NODE_NAME NODE_ROLE NODE_IP NODE_INTERFACE
     # shellcheck disable=SC1090
     source "$node_env"
     [[ "$NODE_ROLE" == "$role" ]] || continue
@@ -48,11 +64,18 @@ for role in controlplane worker; do
       continue
     fi
 
-    [[ -n "${NODE_DHCP_IP:-}" ]] ||
-      { echo "ERROR: $NODE_NAME has no maintenance-mode DHCP address. It must boot the Talos ISO with DHCP reachable, or you must set the address manually. See docs/troubleshooting.md." >&2; exit 1; }
+    echo "==> waiting for $NODE_NAME at $NODE_IP"
+    if ! wait_for_maintenance "$NODE_IP"; then
+      echo "ERROR: $NODE_NAME did not answer at $NODE_IP." >&2
+      echo "       Confirm the DHCP server has a reservation for $NODE_IP and that the VM booted the Talos ISO." >&2
+      exit 1
+    fi
 
-    echo "==> applying configuration to $NODE_NAME at $NODE_DHCP_IP"
-    talosctl apply-config --insecure -n "$NODE_DHCP_IP" -f "$config"
+    echo "==> applying configuration to $NODE_NAME at $NODE_IP"
+    if ! talosctl apply-config --insecure -n "$NODE_IP" -f "$config"; then
+      echo "ERROR: could not apply the configuration to $NODE_NAME at $NODE_IP." >&2
+      exit 1
+    fi
 
     echo "==> waiting for $NODE_NAME on $NODE_IP"
     wait_for_node "$NODE_IP" ||

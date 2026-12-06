@@ -22,7 +22,7 @@ while IFS= read -r -d '' src; do
   dst="$tmp/${src%.example}"
   mkdir -p "$(dirname "$dst")"
   cp "$src" "$dst"
-done < <(find kubernetes config -type f -name '*.sops.yaml.example' -print0)
+done < <(find config -type f -name '*.sops.yaml.example' -print0)
 
 # The clusters/main kustomization references the Flux bootstrap directory,
 # which only exists after 'flux bootstrap'. A stub is enough for a build.

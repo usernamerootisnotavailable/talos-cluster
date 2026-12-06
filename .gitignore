@@ -15,6 +15,12 @@
 talos/*.plain.yaml
 *.decrypted.*
 
+# Real encrypted configuration is generated locally by make secrets-init
+/config/infrastructure.sops.yaml
+/config/gitops/settings.sops.yaml
+/config/secrets/secrets.sops.yaml
+/talos/secrets.sops.yaml
+
 # Local cluster access
 kubeconfig
 *kubeconfig

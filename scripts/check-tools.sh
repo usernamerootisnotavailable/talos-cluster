@@ -11,7 +11,7 @@ check() {
   fi
 }
 
-for tool in bash git make sops age age-keygen curl sed awk grep base64 openssl; do
+for tool in bash git make sops age age-keygen curl sed awk grep openssl; do
   check "$tool"
 done
 

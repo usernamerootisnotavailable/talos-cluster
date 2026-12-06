@@ -25,7 +25,7 @@ kubectl top nodes
 1. Edit the encrypted settings:
 
    ```bash
-   make secrets-edit FILE=config/gitops/settings.sops.yaml
+   sops edit config/gitops/settings.sops.yaml
    ```
 
 2. Commit and push.
@@ -55,18 +55,19 @@ between nodes.
 ```bash
 # Example: upgrade one control plane to a new Talos release with the same
 # extensions (schematic ID from make schematic).
-talosctl -n <cp-1-ip> upgrade \
+talosctl -n <controller-1-ip> upgrade \
   --image factory.talos.dev/metal-installer/<schematic-id>:v1.15.0
 
-talosctl -n <cp-1-ip> version
+talosctl -n <controller-1-ip> version
 ```
 
 Then update `talos.version` and `talos.kubernetes_version` in
-`config/infrastructure.sops.yaml`, run `make talos-config` to regenerate the
-machine configurations, and upgrade Kubernetes from a control plane:
+`config/infrastructure.sops.yaml`, run `make tf-apply` to refresh the inventory
+and `build/talos/cluster.env`, run `make talos-config` to regenerate the machine
+configurations, and upgrade Kubernetes from a control plane:
 
 ```bash
-talosctl -n <cp-1-ip> upgrade-k8s --to 1.38.2
+talosctl -n <controller-1-ip> upgrade-k8s --to 1.38.2
 kubectl get nodes
 ```
 
@@ -110,8 +111,9 @@ The `sops-age` Secret is not managed by bootstrap. It survives the upgrade.
 ## Adding a worker
 
 1. Add an entry to `workers` in `config/infrastructure.sops.yaml`.
-2. Run `make tf-apply` to create the VM. The ISO must still be attached for a
-   new VM (`proxmox.iso_attached: true`).
+2. Create the DHCP reservation for the new address. Run `make tf-apply` to
+   create the VM. The ISO must still be attached for a new VM
+   (`proxmox.iso_attached: true`).
 3. Run `make talos-config` and `make talos-apply`. Existing nodes are skipped.
    When `build/kubeconfig` already exists, `talos-apply` also applies the worker
    role label. If it does not, run `make workers-label`.
@@ -187,7 +189,8 @@ down.
 
 ## Replacing a failed worker
 
-1. Create a new VM with a new name, address and VM ID.
+1. Create a new VM with a new name and VM ID. Add a DHCP reservation
+   for the new address.
 2. Apply the Talos configuration. Garage's DaemonSet starts a pod on the new
    node, but the node is not in the layout yet. Run `make workers-label` after
    it registers, then `make garage-init` to add it as a new zone.
@@ -240,7 +243,7 @@ To grow the Longhorn disk:
 2. Run `make tf-apply` to grow the Proxmox disk.
 3. Grow the Talos user volume and the filesystem. Talos user volumes are
    provisioned partitions; the safest path is to re-apply a
-   `UserVolumeConfig` with `grow: true` or document the new size, then run
+   `UserVolumeConfig` with `grow: true` and a `minSize`, then run
    `longhornctl` to resize the disk.
 
 Test this on a non-production cluster first. Proxmox can grow a disk, but
@@ -384,5 +387,6 @@ talosctl -n <node-ip> support
 ## Version updates
 
 Version pins live in `terraform/versions.tf`, the HelmReleases, and the encrypted
-settings file. Update them in one change, run `make check`, then reconcile. The
-version table in the README should be updated at the same time.
+settings and infrastructure files. Update them in one change, run `make check`,
+then reconcile. The version table in the README should be updated at the same
+time.

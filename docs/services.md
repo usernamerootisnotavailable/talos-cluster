@@ -14,7 +14,7 @@ Nothing is published through Traefik unless you add an Ingress or IngressRoute.
 | MariaDB secondary | `mariadb-secondary.mariadb.svc.cluster.local:3306` | Read traffic |
 | Elasticsearch | `elasticsearch-es-http.elasticsearch.svc.cluster.local:9200` | HTTPS with ECK self-signed certificate |
 | Valkey write and read | `valkey-haproxy.valkey.svc.cluster.local:6379` | HAProxy tracks the current master |
-| Valkey read replicas | `valkey-read.valkey.svc.cluster.local:6379` | Read-only |
+| Valkey read traffic | `valkey-read.valkey.svc.cluster.local:6379` | Load-balanced across all Valkey pods, including the primary; not write-blocked |
 | Valkey Sentinel | `valkey-sentinel.valkey.svc.cluster.local:26379` | For Sentinel-aware clients |
 | Garage S3 | `https://s3.${domain}` | TLS, path-style S3, region `${s3_region}` |
 
@@ -45,9 +45,11 @@ kubectl -n valkey get secret valkey-auth -o go-template='{{index .data "default"
 kubectl -n elasticsearch get secret elasticsearch-es-elastic-user -o go-template='{{index .data "elastic" | base64decode}}{{"\n"}}'
 ```
 
-Do not copy these values into a plaintext manifest. For an application, create a
-new `*.sops.yaml` Secret in the application namespace and reference it from the
-Deployment.
+Do not copy these values into a plaintext manifest. Add an application secret to
+`config/secrets/secrets.sops.yaml.example`, run `make secrets-init` to generate it
+or `sops edit config/secrets/secrets.sops.yaml` to set it, and use `${key}` in an
+application Secret template. The `apps` Kustomization substitutes the decrypted
+value before applying it.
 
 ## PostgreSQL
 
@@ -66,8 +68,9 @@ CREATE DATABASE myapp OWNER myapp;
 REVOKE ALL ON DATABASE myapp FROM PUBLIC;
 ```
 
-Store the password in a SOPS-encrypted Secret. The CNPG Cluster only bootstraps
-the `app` user from `postgres-app`; additional users are ordinary SQL objects.
+Store the password in `config/secrets/secrets.sops.yaml` and use `${key}` in the
+application Secret template. The CNPG Cluster only bootstraps the `app` user from
+`postgres-app`; additional users are ordinary SQL objects.
 
 WAL archiving and base backups are configured through the Barman Cloud plugin.
 See [backup-restore.md](backup-restore.md).
@@ -121,8 +124,10 @@ spec:
   host: "%"
 ```
 
-`myapp-password` is a Secret in the `mariadb` namespace. Commit it as
-`myapp-password.sops.yaml` and add it to the services `kustomization.yaml`.
+`myapp-password` is a Secret template in the `mariadb` namespace. Add
+`myapp_password` to `config/secrets/secrets.sops.yaml.example`, use
+`${myapp_password}` in the template, and add the template to the services
+`kustomization.yaml`. `make secrets-init` fills the generated value.
 
 Async replication is still labelled alpha by the operator. If you need a
 synchronous multi-primary setup, enable `galera` on the MariaDB resource instead
@@ -164,14 +169,16 @@ valkey-cli -a '<password from valkey-auth/default>' ping
 ```
 
 HAProxy checks Sentinel and forwards to the current master, so ordinary
-applications do not need Sentinel support. Applications that want read scaling
-can use `valkey-read`, and Sentinel-aware clients can use the Sentinel Service.
+applications do not need Sentinel support. Applications that want read traffic
+spread across all Valkey pods can use `valkey-read`; it includes the primary and
+does not block writes. Sentinel-aware clients can use the Sentinel Service.
 
 The chart configures one ACL user, `default`, with full permissions. For a
 downstream application, add a narrower ACL user through the chart values or the
-`ACL SETUSER` command, and store its password in a Secret. Remember that ACL
-changes made at runtime are lost when a pod restarts unless they are part of the
-chart values.
+`ACL SETUSER` command, and store its password in `config/secrets/secrets.sops.yaml`
+under a `${key}` placeholder in the application Secret template. Remember that
+ACL changes made at runtime are lost when a pod restarts unless they are part of
+the chart values.
 
 ## Garage S3
 
@@ -205,7 +212,8 @@ To add an application bucket:
 
 1. Create the bucket and a key with the Garage CLI, or extend
    `scripts/garage-init.sh` and rerun it.
-2. Put the key in a SOPS-encrypted Secret in the application namespace.
+2. Add the key to `config/secrets/secrets.sops.yaml.example` and use it in the
+   application Secret template.
 3. Grant the key access to that bucket only. Garage keys are bucket-scoped, so
    there is no policy document to maintain.
 

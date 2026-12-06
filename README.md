@@ -2,11 +2,12 @@
 
 A reproducible six-node Kubernetes cluster on Proxmox VE. The VMs are defined in
 OpenTofu with the bpg/proxmox provider, the operating system is Talos Linux, and
-everything inside the cluster is reconciled by Flux from this repository.
+all Kubernetes objects inside the cluster are reconciled by Flux from this
+repository. The Garage layout is applied imperatively by `make garage-init`.
 
-The repository is a working template. Every environment-specific value (node
-addresses, domain, sizes, credentials) lives in SOPS-encrypted files. The public
-tree contains structure, examples and documentation only.
+The repository is a working template. Environment-specific values (node
+addresses, domain, sizes, credentials) live in local, git-ignored SOPS files
+created by `make secrets-init`; the tracked examples use placeholders.
 
 ## What runs
 
@@ -30,6 +31,9 @@ Cluster shape:
 
 - 3 control planes: 4 vCPU, 4 GiB RAM, 40 GB OS disk.
 - 3 workers: 6 vCPU, 24 GiB RAM, 40 GB OS disk, 100 GB Longhorn disk, 500 GB Garage disk.
+- Node addresses come from DHCP; keep the leases stable (reservations are
+  recommended). The API VIP, ingress VIP and S3 VIP are outside the DHCP pool,
+  and the DHCP server must hand out the Technitium address as DNS.
 - One MetalLB VIP serves Traefik and a second serves the Garage S3 endpoint. A separate Talos virtual IP serves the Kubernetes API.
 - Database PVCs use the one-replica `longhorn-db` class because PostgreSQL,
   MariaDB, Elasticsearch and Valkey already replicate their data. App PVCs use
@@ -44,7 +48,8 @@ Cluster shape:
   separate Garage buckets. Garage has no versioning and no Object Lock, so those
   backups are mutable. The off-site restic export is still not implemented.
 
-All sizes, counts, address ranges and names are parameters. See
+Node names, addresses, the domain, disk sizes, and bucket names are parameters.
+Service and namespace names are fixed in the manifests. See
 [docs/configuration.md](docs/configuration.md).
 
 ## Layout
@@ -66,14 +71,20 @@ build/             generated output, git-ignored (inventory, configs, kubeconfig
 
 1. Read [docs/prerequisites.md](docs/prerequisites.md) and collect the Proxmox,
    Cloudflare, Technitium and GitHub credentials.
-2. Run `make secrets-init`, then edit the three generated files under `config/`
-   with `make secrets-edit FILE=...`:
+2. Run `make secrets-init`. It creates the age key if needed, encrypts the
+   example files to local git-ignored paths, and generates the database
+   passwords, the five Garage S3 key pairs, the RPC secret and the Talos
+   secrets. Review the generated files under `config/` with `sops edit <path>`:
    `config/infrastructure.sops.yaml`, `config/gitops/settings.sops.yaml`, and
-   `config/secrets/secrets.sops.yaml`. The secrets file holds every API token,
-   database password, and S3 key that `make garage-init` imports later.
+   `config/secrets/secrets.sops.yaml`. Enter the Cloudflare token and Technitium
+   TSIG secret; the generated values are already filled in. If this checkout
+   already has encrypted files from a different age key, the script stops;
+   restore that key or run `FORCE=1 make secrets-init` to replace them.
 3. Run `make schematic` to register the Talos image extensions and store the
    schematic ID.
-4. Run `make tf-init` and `make tf-apply` to create the VMs.
+4. Create the six DHCP reservations, then run `make tf-init` and `make tf-apply`
+   to create the VMs. If you let Proxmox assign the MACs, create the reservations
+   after the first boot and reboot the VMs.
 5. Run `make talos-config`, `make talos-apply` and `make talos-bootstrap`.
 6. Push the repository and run `make flux-bootstrap` with your GitHub token.
 7. After Flux has reconciled, remove the ExternalDNS dry-run flag from
@@ -92,9 +103,11 @@ The detailed sequence, with expected output and failure handling, is in
   default.
 - Flux decrypts in-cluster Secrets with the `sops-age` Secret created by
   `scripts/flux-bootstrap.sh`.
-- All user-supplied secrets live in `config/secrets/secrets.sops.yaml`. The
-  per-service Secrets under `kubernetes/` contain only `${...}` placeholders;
-  Flux substitutes the decrypted values before applying them.
+- All Kubernetes-facing secrets live in `config/secrets/secrets.sops.yaml`.
+  The Proxmox API token lives in `config/infrastructure.sops.yaml`, and the
+  Talos PKI bundle lives in `talos/secrets.sops.yaml`. The per-service Secrets
+  under `kubernetes/` contain only `${...}` placeholders; Flux substitutes the
+  decrypted values before applying them.
 - The Proxmox API token and the Cloudflare API token are encrypted in the same
   way. The GitHub token used for `flux bootstrap --token-auth` is read from the
   environment, is not committed to Git, and is stored in the cluster as the
@@ -106,9 +119,9 @@ The detailed sequence, with expected output and failure handling, is in
   node.
 - Terraform state is local by default and git-ignored. It does not contain the
   Proxmox token or the Talos secrets bundle.
-- The Talos secrets bundle is committed as `talos/secrets.sops.yaml`. Keep a
-  copy of the age key outside the repository; without it the cluster cannot be
-  recovered.
+- The Talos secrets bundle is generated locally as `talos/secrets.sops.yaml`
+  and is git-ignored. Keep a copy of the age key outside the repository;
+  without it the cluster cannot be recovered.
 
 See [docs/secrets.md](docs/secrets.md) for the full model and rotation steps.
 

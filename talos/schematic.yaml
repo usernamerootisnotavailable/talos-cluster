@@ -1,8 +1,8 @@
 # Talos Image Factory schematic for the cluster.
 #
 # iscsi-tools and util-linux-tools are required by Longhorn. qemu-guest-agent is
-# used by the bootstrap scripts to discover the maintenance-mode address and by
-# Proxmox for clean shutdowns.
+# used by Proxmox for clean shutdowns and by Terraform to read each VM's DHCP
+# address.
 customization:
   systemExtensions:
     officialExtensions:

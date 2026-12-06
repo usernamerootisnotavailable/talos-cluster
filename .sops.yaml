@@ -1,7 +1,8 @@
 # SOPS creation rules.
 #
-# The recipient below is intentionally invalid so that encryption fails closed
-# until `make secrets-init` replaces it with your age public key.
+# The recipient below is managed by `make secrets-init`. The encrypted config
+# files are generated locally and are git-ignored. If the recipient is still
+# the placeholder, encryption fails closed until the key is set.
 #
 # Rules:
 #   * config/ and talos/ provisioning files are plain configuration documents,
@@ -9,13 +10,14 @@
 #   * config/gitops/ and config/secrets/ hold Kubernetes manifests, so only
 #     data/stringData is encrypted and kustomize can still read kind and
 #     metadata.
-#   * Other Kubernetes manifests follow the same data/stringData rule.
+#   * Other *.sops.yaml files are treated as Kubernetes manifests, which also
+#     covers temporary recovery copies under build/.
 creation_rules:
   - path_regex: ^config/(gitops|secrets)/.*\.sops\.yaml$
     encrypted_regex: ^(data|stringData)$
-    age: age1xv7wlxllaf443k9zrr6pv2yajzm73f9hypfl2wht7q570pkdj4rqhrlzkq
+    age: REPLACE_WITH_YOUR_AGE_PUBLIC_KEY
   - path_regex: ^(config|talos)/.*\.sops\.yaml$
-    age: age1xv7wlxllaf443k9zrr6pv2yajzm73f9hypfl2wht7q570pkdj4rqhrlzkq
+    age: REPLACE_WITH_YOUR_AGE_PUBLIC_KEY
   - path_regex: .*\.sops\.yaml$
     encrypted_regex: ^(data|stringData)$
-    age: age1xv7wlxllaf443k9zrr6pv2yajzm73f9hypfl2wht7q570pkdj4rqhrlzkq
+    age: REPLACE_WITH_YOUR_AGE_PUBLIC_KEY

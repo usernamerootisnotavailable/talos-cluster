@@ -228,8 +228,8 @@ flux suspend helmrelease valkey
 kubectl -n valkey scale statefulset valkey --replicas=0
 ```
 
-Start a temporary pod that mounts the PVC `data-valkey-0`, download the RDB
-object from Garage with `aws s3 cp`, write it to `/data/dump.rdb`, remove any
+Start a temporary pod that mounts the PVC `valkey-data-valkey-0`, download the
+RDB object from Garage with `aws s3 cp`, write it to `/data/dump.rdb`, remove any
 `appendonlydir` if AOF is enabled, and start the StatefulSet again:
 
 ```bash

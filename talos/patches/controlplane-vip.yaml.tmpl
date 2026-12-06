@@ -1,0 +1,6 @@
+# Rendered for control plane nodes only when talos.api_vip is set. Values are
+# substituted by scripts/talos-config.sh.
+apiVersion: v1alpha1
+kind: Layer2VIPConfig
+name: ${API_VIP}
+link: ${INTERFACE}

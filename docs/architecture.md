@@ -4,7 +4,7 @@
 
 ```
 Proxmox VE
-├── cp-1..3      Talos control plane   4 vCPU / 4 GiB / 40 GB scsi0
+├── controller-1..3  Talos control plane   4 vCPU / 4 GiB / 40 GB scsi0
 │                                         Talos API VIP on the management link
 └── worker-1..3  Talos worker          6 vCPU / 24 GiB / 40 GB scsi0
                                           100 GB scsi1, serial talos-longhorn
@@ -13,7 +13,8 @@ Proxmox VE
                                             -> /var/mnt/garage
 
 Management network (bridge + optional VLAN)
-  node addresses   configured in config/infrastructure.sops.yaml
+  node addresses   DHCP leases, read from the QEMU guest agent into the inventory
+  node DNS         A records created by the DHCP server; it hands out Technitium as DNS
   API VIP          Talos Layer2VIPConfig, announced by the control planes
   ingress VIP      MetalLB IPAddressPool, announced by the worker speakers
   S3 VIP           second MetalLB address, used by the Garage S3 Service
@@ -25,12 +26,17 @@ Kubernetes network
   proxy     kube-proxy, nftables mode (Talos default)
 ```
 
-All addresses are examples. Replace them once in the encrypted files.
+VIPs, CIDRs and names are examples. Replace them once in the encrypted files.
 
 ## Traffic flows
 
 - The Kubernetes API: `kubectl` talks to the API VIP on port 6443. The VIP moves
   between control planes with the Talos Layer2 VIP implementation.
+- Node addressing: the VMs use DHCP. Keep the six addresses stable in the DHCP
+  server before `make talos-apply` (reservations are recommended); Terraform
+  writes the address reported by the QEMU guest agent into the inventory. The
+  DHCP server must hand out the Technitium address as DNS. Its A records for the
+  node names are for operator access; bootstrap does not depend on them.
 - Application ingress: A client resolves a hostname to the ingress VIP.
   MetalLB advertises that address from a worker, Traefik terminates TLS, and the
   router forwards to the Service.
@@ -84,7 +90,7 @@ three replicas for application volumes. `longhorn-db` keeps one replica for
 database volumes because PostgreSQL, MariaDB, Elasticsearch and Valkey already
 replicate their data. The database sizes add up to 195 GiB logical, about 65 GiB
 per worker on the 100 GiB disks; keeping three Longhorn replicas there would
-need 1.44 TiB across only 300 GiB of raw disk.
+need 585 GiB across only 300 GiB of raw disk.
 
 ## Garage
 
@@ -170,9 +176,9 @@ apps               demo whoami application
 ```
 
 The `cluster-settings` and `cluster-secrets` Kustomizations declare
-`decryption.provider: sops` with the `sops-age` Secret. `infra-controllers` and
-`infra-services` receive both Secrets through `postBuild.substituteFrom`; `apps`
-receives `cluster-settings`. A change to either Secret does not automatically
+`decryption.provider: sops` with the `sops-age` Secret. `infra-controllers`,
+`infra-services` and `apps` receive both Secrets through
+`postBuild.substituteFrom`. A change to either Secret does not automatically
 re-run dependents, so the repository provides `make flux-reconcile` to replay
 the chain.
 
@@ -215,8 +221,8 @@ remove that flag and set `logLevel` to `info` during bootstrap before
 
 Technitium keeps the zone's `this-server` forwarder, so names without a local
 record still resolve through public DNS. The public Cloudflare zone remains the
-authority for external clients and for the DNS-01 certificates. Talos uses the
-Technitium address as its first nameserver, so pods resolve `s3.${domain}`.
+authority for external clients and for the DNS-01 certificates. The DHCP server
+hands out the Technitium address as DNS, so pods resolve `s3.${domain}`.
 
 ## Data services
 
@@ -225,7 +231,7 @@ Technitium address as its first nameserver, so pods resolve `s3.${domain}`.
 | PostgreSQL | CloudNativePG + Barman Cloud plugin | 3 instances, Streaming replication | Garage bucket `postgres-backups` |
 | MariaDB | mariadb-operator | 3 instances, async replication | Garage bucket `mariadb-backups` |
 | Elasticsearch | ECK | 3 master/data nodes | Garage bucket `elasticsearch-snapshots` |
-| Valkey | valkey-helm | primary, 3 replicas, 3 Sentinels, HAProxy write endpoint | Garage bucket `valkey-backups` |
+| Valkey | valkey-helm | 3 pods (1 primary, 2 replicas), 3 Sentinels, HAProxy write endpoint | Garage bucket `valkey-backups` |
 | Longhorn | Longhorn | 1 replica for database volumes, 3 for app volumes | Garage bucket `longhorn-backups` |
 
 PostgreSQL uses the plugin API: an `ObjectStore` named `garage` describes the

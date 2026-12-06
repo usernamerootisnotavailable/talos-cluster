@@ -33,20 +33,14 @@ talos:
   api_vip: 10.10.0.10
   pod_cidr: 10.244.0.0/16
   service_cidr: 10.96.0.0/12
-  gateway: 10.10.0.1
-  prefix_length: 24
-  nameservers:
-    # Technitium answers the ${domain} zone, so pods can resolve the S3 endpoint.
-    - 10.10.0.53
-    - 1.1.1.1
   install_disk: /dev/sda
   # Proxmox disk serials for the two worker data disks. Talos selects each
   # user volume by matching the serial against the /dev/disk/by-id symlink, so
   # the SCSI order does not matter. 1-20 characters; keep them unique.
   longhorn_serial: talos-longhorn
   garage_serial: talos-garage
-  # Leave empty to auto-detect the management interface through the Talos
-  # maintenance API. Set it (for example eth0) if discovery fails.
+  # Management interface used for the Talos API VIP. Leave empty to discover it
+  # through the maintenance API; set it (for example eth0) if discovery fails.
   interface: ""
 
 vm_defaults:
@@ -62,29 +56,29 @@ vm_defaults:
     garage_disk_gb: 500
 
 controlplanes:
-  - name: cp-1
-    ip: 10.10.0.11
+  # The name is the Proxmox VM name and the Talos hostname. The VM gets its
+  # address from DHCP; Terraform writes the address reported by the QEMU guest
+  # agent into the inventory. Keep the DHCP lease stable so the inventory does
+  # not go stale.
+  - name: controller-1
     vm_id: 301
     mac: ""
-  - name: cp-2
-    ip: 10.10.0.12
+  - name: controller-2
     vm_id: 302
     mac: ""
-  - name: cp-3
-    ip: 10.10.0.13
+  - name: controller-3
     vm_id: 303
     mac: ""
 
 workers:
+  # Worker names are also Talos hostnames. Use the same names for the DHCP
+  # reservations.
   - name: worker-1
-    ip: 10.10.0.21
     vm_id: 311
     mac: ""
   - name: worker-2
-    ip: 10.10.0.22
     vm_id: 312
     mac: ""
   - name: worker-3
-    ip: 10.10.0.23
     vm_id: 313
     mac: ""

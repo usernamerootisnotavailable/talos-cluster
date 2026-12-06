@@ -1,11 +1,12 @@
 # Configuration reference
 
 Every environment-specific value lives in a SOPS-encrypted file. The tracked
-`*.sops.yaml.example` files show the shape with placeholders. Do not edit the examples
-with real values; edit the encrypted copies.
+`*.sops.yaml.example` files show the shape with placeholders. The encrypted
+copies are local and git-ignored; `make secrets-init` creates them. Do not edit
+the examples with real values; edit the encrypted copies.
 
-`make secrets-edit FILE=<path>` opens the decrypted file in `$EDITOR` and
-re-encrypts it on save.
+`sops edit <path>` opens the decrypted file in `$EDITOR` and re-encrypts it on
+save. Use `sops -d <path>` to print the decrypted content.
 
 ## Files at a glance
 
@@ -13,8 +14,13 @@ re-encrypts it on save.
 | --- | --- |
 | `config/infrastructure.sops.yaml` | Proxmox endpoint and token, VM topology, addresses, Talos and Kubernetes versions, disk serials |
 | `config/gitops/settings.sops.yaml` | GitOps settings: domain, ingress VIP, storage sizes, replicas, images, bucket names, schedules |
-| `config/secrets/secrets.sops.yaml` | All user-supplied secrets: API tokens, database passwords, S3 keys, Garage RPC secret |
+| `config/secrets/secrets.sops.yaml` | Kubernetes-facing secrets: Cloudflare token, database passwords, S3 keys, Garage RPC secret |
 | `talos/secrets.sops.yaml` | Talos PKI, tokens and cluster secrets bundle |
+
+The four encrypted files are local and git-ignored. `make secrets-init` creates
+them from the examples. If an existing file was encrypted to a different age
+key, the script stops; restore that key or run `FORCE=1 make secrets-init` to
+replace every encrypted file.
 
 `config/infrastructure.sops.yaml` is consumed by `scripts/tofu.sh` under
 `sops exec-file`. `config/gitops/settings.sops.yaml` and
@@ -57,13 +63,20 @@ applying them.
 | `api_vip` | `10.10.0.10` | Talos API VIP, or empty to use the first control plane address |
 | `pod_cidr` | `10.244.0.0/16` | Pod network |
 | `service_cidr` | `10.96.0.0/12` | Service network |
-| `gateway` | `10.10.0.1` | Default gateway for the nodes |
-| `prefix_length` | `24` | Network prefix for node addresses |
-| `nameservers` | `[10.10.0.53, 1.1.1.1]` | Resolvers pushed into the machine config and CoreDNS. The first must be Technitium so pods resolve the app and S3 names |
 | `install_disk` | `/dev/sda` | Talos installation disk |
 | `longhorn_serial` | `talos-longhorn` | Proxmox serial of the worker disk for the Longhorn user volume |
 | `garage_serial` | `talos-garage` | Proxmox serial of the worker disk for the Garage user volume |
-| `interface` | `""` | Management interface name. Empty means discover it through the maintenance API |
+| `interface` | `""` | Management interface for the API VIP on control planes. Empty means discover it through the maintenance API |
+
+Nodes get their addresses from DHCP. Keep the leases stable before
+`make talos-apply`, either with reservations or with long leases. Terraform
+writes the address reported by the QEMU guest agent into the inventory. The DHCP
+server must also hand out the Technitium address as DNS.
+
+Older local copies may still contain `talos.gateway`, `talos.prefix_length` and
+`talos.nameservers`. The current code ignores them; remove them with
+`sops edit config/infrastructure.sops.yaml`. The tracked examples and the
+current Terraform code do not use these keys.
 
 Terraform sets the two serials on the worker data disks (`scsi1` and `scsi2`).
 Talos selects each user volume by matching the serial against the disk's
@@ -97,10 +110,9 @@ Each list entry has:
 
 | Key | Required | Meaning |
 | --- | --- | --- |
-| `name` | yes | VM name and node hostname |
-| `ip` | yes | Static node address without the prefix |
+| `name` | yes | VM name and Talos hostname; use the same name for the DHCP reservation |
 | `vm_id` | yes | Proxmox VM ID |
-| `mac` | no | Fixed MAC address. Empty lets Proxmox assign one |
+| `mac` | no | Fixed MAC address. Empty lets Proxmox assign one. Set it if you want to create the DHCP reservation before the VM exists |
 | `proxmox_node` | no | Override `proxmox.node_name` for this VM |
 | `cores`, `memory_mib`, `os_disk_gb` | no | Per-node override of the defaults |
 | `longhorn_disk_gb`, `garage_disk_gb` | no | Worker-only disk size overrides |
@@ -116,9 +128,9 @@ value is quoted.
 
 | Key | Example | Used by |
 | --- | --- | --- |
-| `cluster_name` | `homelab` | ExternalDNS TXT owner ID; usually the same as `talos.cluster_name` |
+| `cluster_name` | `homelab` | Suffix used in ExternalDNS `txtOwnerId: technitium-${cluster_name}`; usually the same as `talos.cluster_name` |
 | `domain` | `example.com` | Wildcard certificate, ExternalDNS, ingress routes; sets the S3 hostname to `s3.<domain>` |
-| `technitium_dns_host` | `10.10.0.53` | ExternalDNS RFC 2136 and AXFR endpoint; must match the first `talos.nameservers` entry |
+| `technitium_dns_host` | `10.10.0.53` | ExternalDNS RFC 2136 and AXFR endpoint; the DHCP server must hand this address to the nodes |
 | `external_dns_tsig_key_name` | `external-dns` | ExternalDNS TSIG key name |
 | `acme_email` | `admin@example.com` | Let's Encrypt account |
 | `acme_server` | Let's Encrypt production URL | ClusterIssuer |
@@ -162,12 +174,11 @@ value is quoted.
 | `demo_host` | `demo` | Demo IngressRoute host prefix |
 
 `make check` fails when a `${placeholder}` in a Kubernetes manifest has no
-matching key in the settings or secrets Secret. It also verifies the cross-file
-values: `talos.pod_cidr` equals `pod_cidr`, and `technitium_dns_host` equals the
-first `talos.nameservers` entry. It fails if a Kubernetes manifest hardcodes an
-S3 endpoint or region. It also fails when a settings or secret key has no row in
-this table or no manifest or script consumes it. Without decryptable encrypted
-files it uses the examples, so the check also works in CI.
+matching key in the settings or secrets Secret. It also verifies that
+`talos.pod_cidr` equals `pod_cidr`. It fails if a Kubernetes manifest hardcodes
+an S3 endpoint or region. It also fails when a settings or secret key has no row
+in this table or no manifest or script consumes it. Without decryptable
+encrypted files it uses the examples, so the check also works in CI.
 
 ### Storage budget
 
@@ -196,9 +207,12 @@ accepting writes when a node's disk fills.
 
 `config/secrets/secrets.sops.yaml` is a Secret named `cluster-secrets` in
 `flux-system`. The `cluster-secrets` Flux Kustomization applies it, and the
-`infra-controllers` and `infra-services` Kustomizations substitute its keys into
-the per-service Secret templates. Edit the values here, not the templates under
-`kubernetes/`.
+`infra-controllers`, `infra-services`, and `apps` Kustomizations substitute its
+keys. Edit the values here, not the templates under `kubernetes/`.
+
+`make secrets-init` generates the S3 keys, the database passwords and
+`garage_rpc_secret`. The Cloudflare API token and Technitium TSIG secret are
+external credentials and are not generated.
 
 | Key | Filled into |
 | --- | --- |
@@ -242,6 +256,7 @@ zeros.
 | Flux | Installed by the `flux` CLI named in `docs/prerequisites.md` |
 | Helm charts | `version:` in each HelmRelease |
 | Container images | HelmRelease values or the GitOps settings Secret |
+| Utility images | Hardcoded in the demo Deployment, the Garage TLS sidecar, the Elasticsearch snapshot CronJob, and the Valkey backup CronJob |
 | Longhorn, Garage, ECK, CNPG, MariaDB operator, metrics-server | HelmRelease `version:` fields |
 
 After changing a chart version, run `make flux-reconcile` and watch the
@@ -259,5 +274,5 @@ chart expects it.
 | `GITHUB_BRANCH` | `main` | Flux bootstrap branch |
 | `GITHUB_PERSONAL` | `true` | Add `--personal` for a user repository |
 | `CONFIRM` | none | Must be `yes` for `make tf-destroy` |
-| `FORCE` | `0` | Replace existing encrypted files in `secrets-init` |
+| `FORCE` | `0` | Recreate existing encrypted files in `secrets-init`; without it, decryptable files are kept and the secrets file is filled in place |
 | `AUTO_APPROVE` | `0` | Pass `-auto-approve` to OpenTofu apply/destroy |

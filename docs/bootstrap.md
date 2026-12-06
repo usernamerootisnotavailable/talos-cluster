@@ -2,11 +2,11 @@
 
 This is the first-build sequence. Commands run from the repository root. The
 scripts are written to be safe to re-run where that makes sense; `talos-apply`
-skips nodes that already answer on their static address.
+skips nodes that already answer on their reserved address.
 
 Before starting, work through [prerequisites.md](prerequisites.md). You need the
 Proxmox API token, Cloudflare API token, a GitHub repository, and a machine
-network with DHCP.
+network with DHCP reservations for the six node addresses.
 
 ## 1. Create the secrets
 
@@ -14,60 +14,57 @@ network with DHCP.
 make secrets-init
 ```
 
-This creates the age key if needed, encrypts the example files, generates the
-Garage RPC secret with `openssl rand -hex 32`, and generates
-`talos/secrets.sops.yaml`. It prints the location of the age key. Move a copy of
-that key to your password manager now.
+This creates the age key if needed, encrypts the example files to local
+git-ignored paths, generates the database passwords, the five Garage S3 key
+pairs, the Garage RPC secret, and `talos/secrets.sops.yaml`. It prints the
+location of the age key. Move a copy of that key to your password manager now.
 
-Expected output lists each encrypted file, the encrypted and skipped counts, and
-four next steps. The script replaces the placeholder recipient in `.sops.yaml`
-with your age public key. If the key file's recipient is not listed in
-`.sops.yaml`, it stops and asks you to update the recipients instead of
-encrypting with the wrong key.
+Expected output lists each encrypted file, the encrypted, skipped and generated
+counts, and four next steps. The script replaces the placeholder recipient in
+`.sops.yaml` with your age public key. If the key file's recipient is not listed
+in `.sops.yaml`, it stops and asks you to update the recipients instead of
+encrypting with the wrong key. The recipient change is local; keep the
+placeholder in Git so a fresh clone can run `make secrets-init`. If the checkout
+already contains encrypted files from another age key, it stops before decrypting
+them. Restore the matching key, or run `FORCE=1 make secrets-init` to replace
+every existing encrypted file.
 
 ## 2. Fill in the encrypted configuration
 
-Edit each file. `make secrets-edit` decrypts it, opens `$EDITOR`, and re-encrypts
-on save.
+For a fresh setup, `make secrets-init` already filled the database passwords
+and the five S3 key pairs. Review them with `sops edit` and replace any value you
+already have. Enter the external credentials at the same time:
 
 ```bash
-make secrets-edit FILE=config/infrastructure.sops.yaml
-make secrets-edit FILE=config/gitops/settings.sops.yaml
-make secrets-edit FILE=config/secrets/secrets.sops.yaml
+sops edit config/infrastructure.sops.yaml
+sops edit config/gitops/settings.sops.yaml
+sops edit config/secrets/secrets.sops.yaml
 ```
 
 Minimum changes:
 
 - Proxmox endpoint, token ID, token secret, node name and datastores.
-- Every node name, address and VM ID. Keep the API VIP, ingress VIP and S3 VIP
-  outside the DHCP range.
+- Every node name and VM ID. The VMs get their addresses from DHCP; keep the
+  leases stable. Keep the API VIP, ingress VIP and S3 VIP outside the DHCP pool.
 - Domain (also sets the S3 hostname `s3.<domain>`), ACME email, ingress VIP,
   S3 VIP.
 - Do not edit the per-service Secret templates under `kubernetes/`. They
   contain `${...}` placeholders that Flux fills from the settings and secrets
   Secrets.
-- The Technitium TSIG secret in `config/secrets/secrets.sops.yaml`. It must
-  match the key name and HMAC secret you created in the
+- The Cloudflare API token and the Technitium TSIG secret in
+  `config/secrets/secrets.sops.yaml`. The TSIG secret must match the key name and
+  HMAC secret you created in the
   [Technitium DNS policy](prerequisites.md#dns).
 - `garage_capacity`, the per-node capacity used by `make garage-init`. The
   default 450G leaves room for metadata and snapshots on the 500 GB disk.
-- All passwords and the five S3 client keys in
-  `config/secrets/secrets.sops.yaml`. A Garage access key ID starts with `GK`
-  followed by 24 hex characters; the secret can be 64 hex characters. Generate
-  a pair with:
-
-  ```bash
-  printf 'GK%s\n' "$(openssl rand -hex 12)"
-  openssl rand -hex 32
-  ```
-
-  Put each pair in the matching `*_s3_*` keys in
-  `config/secrets/secrets.sops.yaml`. `make garage-init` imports them into
-  Garage later and refuses all-zero values.
+- The generated passwords and S3 keys are already set. If you replace them, keep
+  Garage access key IDs in the `GK` plus 24 hex form. `make garage-init` imports
+  them into Garage later and refuses all-zero values.
 - `talos.schematic_id` is filled in by the next step, leave the placeholder.
 
-Do not leave any `REPLACE_WITH_...` or all-zero value in place. The placeholder
-S3 keys and passwords are valid syntax but not secrets.
+The Cloudflare API token and Technitium TSIG secret remain as placeholders until
+you fill them. Do not leave any other `REPLACE_WITH_...` or all-zero value in
+place.
 
 ## 3. Register the Talos schematic
 
@@ -92,8 +89,14 @@ make tf-init
 make tf-apply
 ```
 
+Create the DHCP reservations for the six node addresses before you create the
+VMs. Set `mac` for each node if you want to reserve its address before the first
+boot. If Proxmox assigns the MACs, run `make tf-apply` first, read the MACs from
+`tofu -chdir=terraform output nodes`, create the reservations, and reboot the
+VMs so they pick up the reserved addresses.
+
 OpenTofu downloads the Talos ISO through Proxmox and creates six VMs. The VMs
-boot the ISO, enter maintenance mode and wait for DHCP.
+boot the ISO, get their reserved addresses, and enter maintenance mode.
 
 When the apply finishes, the inventory is in `build/talos/`:
 
@@ -103,15 +106,15 @@ ls build/talos/inventory/
 tofu -chdir=terraform output nodes
 ```
 
-Each inventory file must have a non-empty `NODE_DHCP_IP`. If it is empty, the
-guest agent did not report an address. Check the Proxmox console and
-`docs/troubleshooting.md` before continuing.
+Terraform writes each `NODE_IP` from the QEMU guest agent. If the node does not
+answer at that address, check the DHCP lease, the MAC address and the VLAN. See
+`docs/troubleshooting.md`.
 
 Before rendering the machine configurations, check that a worker sees the disk
 serials:
 
 ```bash
-talosctl --insecure -n <worker-dhcp-ip> get disks -o yaml | grep -A5 symlinks
+talosctl --insecure -n <worker-ip> get disks -o yaml | grep -A5 symlinks
 ```
 
 Each data disk should list a `/dev/disk/by-id/...` symlink ending in
@@ -125,12 +128,12 @@ selectors will not match.
 make talos-config
 ```
 
-The script discovers the management interface on each node through the
+The script discovers the management interface for the API VIP through the
 maintenance API, renders the patch templates, and runs `talosctl gen config` per
 node. It writes `build/talos/<node>.yaml` and `build/talosconfig`.
 
 If discovery fails, set `talos.interface` in the infrastructure file (usually
-`eth0`) and re-run.
+`eth0`) and re-run. Workers do not need an interface value.
 
 ## 6. Install Talos and bootstrap the cluster
 
@@ -140,7 +143,7 @@ make talos-bootstrap
 ```
 
 `talos-apply` applies each config to its maintenance address and waits for the
-node on its static address. `talos-bootstrap` bootstraps etcd on the first
+node on its reserved address. `talos-bootstrap` bootstraps etcd on the first
 control plane, waits for health, and fetches `build/kubeconfig`. It then labels
 the workers with `node-role.kubernetes.io/worker` using the admin kubeconfig.
 
@@ -276,7 +279,7 @@ The VMs boot from disk first, so the ISO is only a fallback. Remove it to make
 sure a failed disk boot cannot drop a node back into maintenance mode:
 
 ```bash
-make secrets-edit FILE=config/infrastructure.sops.yaml
+sops edit config/infrastructure.sops.yaml
 # set proxmox.iso_attached: false
 make tf-apply
 ```

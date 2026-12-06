@@ -283,16 +283,6 @@ if [[ -n "$infra_file" && -n "$settings_file" ]]; then
     fail "pod_cidr differs: $infra_label=$infra_pod $settings_label=$settings_pod"
   fi
 
-  infra_ns=$(awk '/^[[:space:]]*nameservers:/{f=1;next} f && /^[[:space:]]*- /{sub(/^[[:space:]]*- /,""); print; exit}' "$infra_file")
-  settings_dns=$(yaml_value "$settings_file" technitium_dns_host)
-  if [[ -z "$infra_ns" || -z "$settings_dns" ]]; then
-    fail "could not read nameservers or technitium_dns_host"
-  elif [[ "$infra_ns" == "$settings_dns" ]]; then
-    pass "technitium_dns_host matches the first nameserver"
-  else
-    fail "technitium_dns_host differs: first nameserver=$infra_ns settings=$settings_dns"
-  fi
-
   domain=$(yaml_value "$settings_file" domain)
   if [[ -z "$domain" ]]; then
     fail "settings domain is empty"
@@ -300,7 +290,7 @@ if [[ -n "$infra_file" && -n "$settings_file" ]]; then
     pass "settings domain is set"
   fi
 
-  literals=$(grep -rnE '^[[:space:]]*(AWS_ENDPOINTS|AWS_REGION|region):[[:space:]]*(https?://|[a-z]{2}-[a-z]+-[0-9])' \
+  literals=$(grep -rnE '^[[:space:]]*(AWS_ENDPOINTS|AWS_ENDPOINT_URL|AWS_REGION|endpoint|endpointURL|region):[[:space:]]*(https?://|[a-z]{2}-[a-z]+-[0-9])' \
     kubernetes --include='*.yaml' --include='*.sops.yaml.example' 2>/dev/null |
     grep -vF '${' || true)
   if [[ -n "$literals" ]]; then
@@ -315,10 +305,17 @@ else
 fi
 
 echo "==> SOPS recipient"
-if grep -q 'REPLACE_WITH_YOUR_AGE_PUBLIC_KEY' .sops.yaml; then
+key_file=${SOPS_AGE_KEY_FILE:-"$HOME/.config/sops/age/keys.txt"}
+if grep -qE '^[[:space:]]*age:[[:space:]]*REPLACE_WITH_YOUR_AGE_PUBLIC_KEY[[:space:]]*$' .sops.yaml; then
   skip "age recipient is still the placeholder (run 'make secrets-init')"
 else
   pass "age recipient configured in .sops.yaml"
+  if [[ -f "$key_file" ]] && command -v age-keygen >/dev/null 2>&1; then
+    recipient=$(age-keygen -y "$key_file" 2>/dev/null || true)
+    if [[ -n "$recipient" ]] && ! grep -qF "$recipient" .sops.yaml; then
+      fail ".sops.yaml does not contain the recipient for $key_file"
+    fi
+  fi
 fi
 
 echo "==> SOPS files are encrypted"
@@ -328,7 +325,7 @@ while IFS= read -r -d '' f; do
     fail "$f has no SOPS metadata; a plaintext file may have been committed"
     plaintext_sops=1
   fi
-done < <(find config kubernetes talos -name '*.sops.yaml' -print0 2>/dev/null)
+done < <(find config talos -name '*.sops.yaml' -print0 2>/dev/null)
 if [[ "$plaintext_sops" -eq 0 ]]; then
   pass "every *.sops.yaml file has SOPS metadata"
 fi

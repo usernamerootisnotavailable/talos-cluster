@@ -15,7 +15,7 @@ source "$build/talos/cluster.env"
 
 first_controlplane=""
 for node_env in $(find "$build/talos/inventory" -name '*.env' | sort); do
-  unset NODE_NAME NODE_ROLE NODE_IP NODE_DHCP_IP
+  unset NODE_NAME NODE_ROLE NODE_IP
   # shellcheck disable=SC1090
   source "$node_env"
   if [[ "$NODE_ROLE" == "controlplane" ]]; then

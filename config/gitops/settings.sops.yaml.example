@@ -12,7 +12,8 @@ metadata:
   namespace: flux-system
 type: Opaque
 stringData:
-  # ExternalDNS TXT owner ID. Usually the same as talos.cluster_name.
+  # ExternalDNS TXT owner ID suffix. The manifest sets
+  # txtOwnerId: technitium-${cluster_name}. Usually the same as talos.cluster_name.
   cluster_name: homelab
   # Also sets the S3 endpoint hostname to s3.<domain>.
   domain: example.com
@@ -66,8 +67,8 @@ stringData:
   valkey_backup_schedule: 15 3 * * *
   valkey_backup_retention: 30d
   demo_host: demo
-  # Technitium DNS server used by ExternalDNS for RFC 2136 and AXFR.
-  # Must match the first talos.nameservers entry.
+  # Technitium DNS server used by ExternalDNS for RFC 2136 and AXFR. The DHCP
+  # server must hand this address to the nodes so pods resolve app and S3 names.
   technitium_dns_host: 10.10.0.53
   # TSIG key name created in Technitium for ExternalDNS.
   external_dns_tsig_key_name: external-dns

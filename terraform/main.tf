@@ -9,8 +9,20 @@ locals {
   nodes         = concat(local.controlplanes, local.workers)
   node_map      = { for n in local.nodes : n.name => n }
 
-  api_vip      = try(local.talos.api_vip, "")
-  api_endpoint = local.api_vip != "" ? "https://${local.api_vip}:6443" : "https://${local.controlplanes[0].ip}:6443"
+  api_vip = try(local.talos.api_vip, "")
+
+  # The VM names are the Proxmox names and the Talos hostnames. The guest agent
+  # reports the DHCP address after first boot; use the first non-loopback IPv4
+  # that is not the API VIP. The DHCP address is normally listed first.
+  node_ipv4 = {
+    for name, vm in proxmox_virtual_environment_vm.this : name => try(
+      [for ip in try(flatten(vm.ipv4_addresses), []) : ip if ip != "127.0.0.1" && !startswith(ip, "169.254.") && ip != local.api_vip][0],
+      ""
+    )
+  }
+
+  api_endpoint = local.api_vip != "" ? "https://${local.api_vip}:6443" : "https://${local.node_ipv4[local.controlplanes[0].name]}:6443"
+  install_disk = try(local.talos.install_disk, "/dev/sda")
 
   installer_image = "factory.talos.dev/metal-installer/${local.talos.schematic_id}:${local.talos.version}"
   iso_url         = "https://factory.talos.dev/image/${local.talos.schematic_id}/${local.talos.version}/metal-${local.talos.arch}.iso"
@@ -105,6 +117,10 @@ resource "proxmox_virtual_environment_vm" "this" {
     enabled = true
     trim    = true
     timeout = "10m"
+    wait_for_ip {
+      disabled = false
+      ipv4     = true
+    }
   }
 
   network_device {
@@ -126,13 +142,10 @@ resource "local_file" "cluster_env" {
     "DNS_DOMAIN=${local.talos.dns_domain}",
     "POD_CIDR=${local.talos.pod_cidr}",
     "SERVICE_CIDR=${local.talos.service_cidr}",
-    "GATEWAY=${local.talos.gateway}",
-    "PREFIX_LENGTH=${local.talos.prefix_length}",
-    "NAMESERVERS='${join(" ", local.talos.nameservers)}'",
     "TALOS_VERSION=${local.talos.version}",
     "KUBERNETES_VERSION=${local.talos.kubernetes_version}",
     "INSTALLER_IMAGE=${local.installer_image}",
-    "INSTALL_DISK=${local.talos.install_disk}",
+    "INSTALL_DISK=${local.install_disk}",
     "LONGHORN_SERIAL=${local.talos.longhorn_serial}",
     "GARAGE_SERIAL=${local.talos.garage_serial}",
     "CONTROLPLANE_COUNT=${length(local.controlplanes)}",
@@ -140,6 +153,13 @@ resource "local_file" "cluster_env" {
     "",
   ])
   depends_on = [proxmox_virtual_environment_vm.this]
+
+  lifecycle {
+    precondition {
+      condition     = local.api_vip != "" || local.node_ipv4[local.controlplanes[0].name] != ""
+      error_message = "Set talos.api_vip or wait for the guest agent to report the first control-plane address."
+    }
+  }
 }
 
 resource "local_file" "node_env" {
@@ -151,12 +171,17 @@ resource "local_file" "node_env" {
   content = join("\n", [
     "NODE_NAME=${each.value.name}",
     "NODE_ROLE=${each.value.role}",
-    "NODE_IP=${each.value.ip}",
-    "NODE_DHCP_IP=${try([for a in flatten(proxmox_virtual_environment_vm.this[each.key].ipv4_addresses) : a if !startswith(a, "127.")][0], "")}",
+    "NODE_IP=${local.node_ipv4[each.key]}",
     "NODE_INTERFACE=${try(local.talos.interface, "")}",
-    "NODE_PROXMOX_NODE=${try(each.value.proxmox_node, local.proxmox.node_name)}",
     "",
   ])
+
+  lifecycle {
+    precondition {
+      condition     = local.node_ipv4[each.key] != ""
+      error_message = "The QEMU guest agent did not report an IPv4 address for ${each.key}. Check that the VM booted and the Talos image includes qemu-guest-agent."
+    }
+  }
 }
 
 resource "terraform_data" "validate" {
@@ -179,11 +204,6 @@ resource "terraform_data" "validate" {
     }
 
     precondition {
-      condition     = length(distinct([for n in local.nodes : n.ip])) == length(local.nodes)
-      error_message = "Node IP addresses must be unique."
-    }
-
-    precondition {
       condition     = length(distinct([for n in local.nodes : n.vm_id])) == length(local.nodes)
       error_message = "VM IDs must be unique."
     }
@@ -194,8 +214,8 @@ resource "terraform_data" "validate" {
     }
 
     precondition {
-      condition     = local.api_vip == "" || !contains([for n in local.nodes : n.ip], local.api_vip)
-      error_message = "talos.api_vip must not be one of the node addresses."
+      condition     = local.api_vip == "" || !contains(values(local.node_ipv4), local.api_vip)
+      error_message = "talos.api_vip must not be one of the addresses reported by the guest agent."
     }
 
     precondition {

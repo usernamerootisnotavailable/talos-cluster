@@ -1,5 +1,6 @@
-# Rendered for control plane nodes. Only applied when talos.api_vip is set.
+# Rendered for control plane nodes. Values are substituted by
+# scripts/talos-config.sh.
 apiVersion: v1alpha1
-kind: Layer2VIPConfig
-name: ${API_VIP}
-link: ${INTERFACE}
+kind: KubeFlannelCNIConfig
+backendType: vxlan
+kubeNetworkPoliciesEnabled: true

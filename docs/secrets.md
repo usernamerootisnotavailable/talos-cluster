@@ -19,14 +19,19 @@ age private key never does.
   `stringData` are encrypted. That keeps object names and namespaces readable in
   diffs.
 
-`make secrets-init` encrypts each `*.sops.yaml.example` to the matching
-`*.sops.yaml`. It skips files that already exist unless you pass `FORCE=1`.
-It also generates the Talos secrets bundle with `talosctl gen secrets` and
-encrypts it, and it generates `garage_rpc_secret` with `openssl rand -hex 32`
-before encrypting `config/secrets/secrets.sops.yaml`. That secret is shared by
-the three Garage nodes; a value known to someone else would let them
-impersonate a node and join the cluster. `make garage-init` runs after the
-cluster is up and imports the five client S3 keys from the substituted Secrets.
+`make secrets-init` encrypts each `*.sops.yaml.example` to the matching local,
+git-ignored `*.sops.yaml`. It skips files that already exist unless you pass
+`FORCE=1`. If an existing file cannot be decrypted with the current age key, it
+stops and prints the `FORCE=1` replacement command. For
+`config/secrets/secrets.sops.yaml`, it fills empty or `REPLACE_WITH_*` values in
+an existing file instead of skipping it.
+
+It also generates the Talos secrets bundle with `talosctl gen secrets`, the five
+Garage S3 key pairs, the database passwords, and `garage_rpc_secret`. S3 access
+key IDs use `GK` followed by 24 hex characters, and secrets and passwords use 64
+hex characters. External credentials (the Cloudflare API token and Technitium
+TSIG secret) are left for manual entry. `make garage-init` runs after the cluster
+is up and imports the five client S3 keys from the substituted Secrets.
 
 The age key must be a classic X25519 key. age 1.4 generates post-quantum keys by
 default and Flux 2.10 cannot decrypt them, so `secrets-init` asks for
@@ -37,7 +42,7 @@ identity.
 
 ```bash
 # Edit in place
-make secrets-edit FILE=config/gitops/settings.sops.yaml
+sops edit config/gitops/settings.sops.yaml
 
 # Decrypt to stdout
 sops -d config/gitops/settings.sops.yaml
@@ -77,22 +82,15 @@ kubectl -n flux-system logs deploy/kustomize-controller | grep -i sops
 1. Add the key with a placeholder to
    `config/gitops/settings.sops.yaml.example` or
    `config/secrets/secrets.sops.yaml.example`.
-2. Run `make secrets-init` if the encrypted file does not exist yet. Otherwise
-   use `make secrets-edit FILE=<file>` to add the key to the encrypted copy.
+2. Run `make secrets-init`. It creates missing files and fills generated keys in
+   `config/secrets/secrets.sops.yaml`. Use `sops edit <file>` for values it
+   cannot generate.
 3. Use `${key}` in the per-service Secret template or manifest.
 4. Add the key to the table in `docs/configuration.md`.
 5. Run `make check`, `make flux-reconcile`, and watch the Kustomization.
 
 Keep the values in `stringData` so SOPS encrypts them individually. Do not use
 `data` with pre-encoded values unless the consumer requires it.
-
-## Moving from per-service Secret files
-
-Earlier versions kept one encrypted file per service. If your checkout still has
-`kubernetes/**/*.sops.yaml`, copy each value into the matching key in
-`config/secrets/secrets.sops.yaml` (the mapping is in
-`docs/configuration.md`), then delete the old file. The per-service `.yaml`
-templates under `kubernetes/` are the only files that remain.
 
 ## Rotation
 
@@ -112,7 +110,7 @@ make secrets-rotate
 
 # 4. Update the in-cluster key and reconcile.
 kubectl -n flux-system create secret generic sops-age \
-  --from-file=age.agekey=~/.config/sops/age/new-key.txt \
+  --from-file=age.agekey="$HOME/.config/sops/age/new-key.txt" \
   --dry-run=client -o yaml | kubectl apply -f -
 make flux-reconcile
 
@@ -137,10 +135,9 @@ kubectl -n postgres get secret postgres-superuser -o yaml \
 sops --encrypt --in-place build/recover/postgres-superuser.sops.yaml
 ```
 
-`build/` is git-ignored and the `*.sops.yaml` suffix makes the second creation
-rule match. Repeat for each Secret, assemble the replacement
-`config/secrets/secrets.sops.yaml`, then remove
-`build/recover`.
+`build/` is git-ignored and the `*.sops.yaml` suffix makes the catch-all
+creation rule match. Repeat for each Secret, assemble the replacement
+`config/secrets/secrets.sops.yaml`, then remove `build/recover`.
 
 For `config/infrastructure.sops.yaml` the values are the ones you entered
 originally, so they must be re-entered by hand. `talos/secrets.sops.yaml` cannot
@@ -224,7 +221,7 @@ bucket. Garage has no IAM and no admin key.
    Do not reuse the old access key ID: `garage-init` skips a key that already
    exists, so a changed secret under the same ID is not imported.
 2. Update the matching `*_s3_*` keys in
-   `config/secrets/secrets.sops.yaml` with `make secrets-edit FILE=...`.
+   `config/secrets/secrets.sops.yaml` with `sops edit config/secrets/secrets.sops.yaml`.
 3. Run `make garage-init`. It creates the new key and grants it the bucket.
    Commit the secrets change.
 4. Confirm the backup client works: run `make s3-check` and wait for the next
@@ -242,7 +239,7 @@ during a maintenance window:
 
 1. Generate a new value with `openssl rand -hex 32`.
 2. Update `garage_rpc_secret` in `config/secrets/secrets.sops.yaml` with
-   `make secrets-edit FILE=...` and reconcile.
+   `sops edit config/secrets/secrets.sops.yaml` and reconcile.
 3. Restart the DaemonSet so every pod reads the new value:
    `kubectl -n garage rollout restart ds/garage`.
 4. While the rollout runs, old and new pods cannot talk to each other. With
@@ -258,6 +255,8 @@ from the cluster.
 - `build/kubeconfig`, `build/talosconfig`, and any other admin credential.
 - Decrypted files, temporary files, and OpenTofu state.
 - Real values in `*.sops.yaml.example`. Those files are placeholders.
+- The generated `config/*.sops.yaml` and `talos/secrets.sops.yaml` files. They
+  are git-ignored and belong in your private secret backup, not Git.
 
 `.gitignore` covers the generated paths. Check with:
 
@@ -266,5 +265,6 @@ git status --ignored
 git grep -nE 'REPLACE_WITH|BEGIN (RSA|EC|OPENSSH) PRIVATE KEY' -- . ':!*.example'
 ```
 
-The second command should return only the intentional placeholders inside
-examples and documentation.
+This is a coarse scan. It excludes `*.example` files and returns intentional
+mentions in documentation and scripts. Review any match in a manifest or
+encrypted file; those are unexpected.

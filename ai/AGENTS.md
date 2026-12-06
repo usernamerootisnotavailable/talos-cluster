@@ -10,8 +10,8 @@ operator documentation.
 1. Never commit plaintext environment values or secrets. Addresses, names,
    domains, sizes, passwords and tokens belong in `*.sops.yaml` files. New
    placeholders go in `*.sops.yaml.example`.
-2. Edit encrypted files only through `sops`:
-   `make secrets-edit FILE=<path>`. Do not decrypt into tracked files.
+2. Edit encrypted files only through `sops edit <path>`. Do not decrypt into
+   tracked files.
 3. Never commit the age key, `build/kubeconfig`, `build/talosconfig`,
    `terraform/*.tfstate*`, decrypted files, or `TF_VAR_*` dumps.
 4. OpenTofu is the default. `TF=terraform` is supported. Do not replace the
@@ -40,15 +40,15 @@ operator documentation.
 | Path | Purpose |
 | --- | --- |
 | `config/infrastructure.sops.yaml.example` | Template for Proxmox and Talos topology |
-| `config/infrastructure.sops.yaml` | Encrypted real topology (user-generated) |
+| `config/infrastructure.sops.yaml` | Encrypted real topology (local, git-ignored) |
 | `config/gitops/settings.sops.yaml.example` | Template for the GitOps settings Secret |
-| `config/gitops/settings.sops.yaml` | Encrypted GitOps settings (user-generated) |
-| `config/secrets/secrets.sops.yaml.example` | Template for all user-supplied secrets |
-| `config/secrets/secrets.sops.yaml` | Encrypted secrets (user-generated) |
+| `config/gitops/settings.sops.yaml` | Encrypted GitOps settings (local, git-ignored) |
+| `config/secrets/secrets.sops.yaml.example` | Template for Kubernetes-facing secrets |
+| `config/secrets/secrets.sops.yaml` | Encrypted secrets (local, git-ignored) |
 | `terraform/` | OpenTofu VM definitions and inventory writer |
 | `talos/schematic.yaml` | Image Factory extensions |
 | `talos/patches/*.tmpl` | Machine config patch templates rendered by `scripts/talos-config.sh` |
-| `talos/secrets.sops.yaml` | Encrypted Talos PKI bundle (user-generated) |
+| `talos/secrets.sops.yaml` | Encrypted Talos PKI bundle (local, git-ignored) |
 | `scripts/` | Bootstrap and validation entrypoints |
 | `scripts/label-workers.sh` | Applies the worker role label with the admin kubeconfig |
 | `kubernetes/clusters/main/` | Flux entrypoint and Kustomization objects |
@@ -61,16 +61,20 @@ operator documentation.
 ## Key facts
 
 - Talos 1.14 multi-document config: `UnattendedInstallConfig`,
-  `UserVolumeConfig`, `LinkConfig`, `KubeNetworkConfig`,
-  `KubeFlannelCNIConfig`, `Layer2VIPConfig`, `HostnameConfig`,
-  `ResolverConfig`. `talosctl gen config` emits most of them; patches add the
-  rest.
+  `UserVolumeConfig`, `KubeNetworkConfig`, `KubeFlannelCNIConfig`,
+  `Layer2VIPConfig`, `HostnameConfig`. `talosctl gen config` emits most of them;
+  the patches add the network, hostname, VIP and volume documents. Nodes use
+  DHCP, so there is no static `LinkConfig`.
+- Nodes use DHCP. Keep the six leases stable in the DHCP server; Terraform
+  writes the address reported by the QEMU guest agent into the inventory. The
+  DHCP server must hand out the Technitium address as DNS. `talos.interface` is
+  only used for the API VIP on control planes; workers do not need it.
 - Worker disks are `scsi1`/`scsi2` with the Proxmox serials `talos-longhorn`
   and `talos-garage`. `UserVolumeConfig` matches those serials through the
   `/dev/disk/by-id` symlink and mounts the volumes at `/var/mnt/longhorn` and
   `/var/mnt/garage`. Garage writes under `/var/mnt/garage`.
-- `machine.kubelet.extraMounts` is still used for the two host paths. It is
-  deprecated but accepted by Talos 1.14.
+- Talos 1.14 exposes `/var/mnt` to the kubelet, so the worker patch has no
+  `machine.kubelet.extraMounts` block.
 - Longhorn runs only on workers, uses `defaultDataPath=/var/mnt/longhorn`, and
   needs the `longhorn-system` namespace to allow privileged pods. The default
   `longhorn` class has three replicas for app volumes; `longhorn-db` has one
@@ -121,8 +125,8 @@ operator documentation.
 
 ```bash
 make tools                  # prerequisite check
-make secrets-init           # first run, generates key and encrypted files
-make secrets-edit FILE=...  # edit one encrypted file
+make secrets-init           # first run, generates key, encrypted files and local secrets
+sops edit <path>            # edit one encrypted file
 make schematic              # register talos/schematic.yaml, store its ID
 make tf-init tf-plan tf-apply
 make talos-config talos-apply talos-bootstrap

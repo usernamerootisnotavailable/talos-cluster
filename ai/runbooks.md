@@ -31,18 +31,19 @@ worker config, and asserts the expected documents. It does not touch the real
 `build/` directory and does not need an age key.
 
 `talosctl validate -c <generated-worker-config> -m metal` also compiles the disk
-selectors and reports a bad expression as `disk selector is invalid`. It is not a
-clean pass/fail gate: the generated config currently reports unrelated
-pre-existing findings (missing volume sizes, kubelet config set twice, a CNI
-document kind on workers). Use the render script as the CI gate.
+selectors and reports a bad expression as `disk selector is invalid`. The render
+script runs `talosctl validate` on both rendered configs, so an invalid patch
+fails the gate.
 
 ## Add a Kubernetes Secret
 
-1. Create `path/name.sops.yaml.example` with `stringData` placeholders.
-2. `make secrets-init` encrypts it to `path/name.sops.yaml`.
-3. Add `name.sops.yaml` to the component `kustomization.yaml`.
-4. If the value must be substituted into other manifests, add a key to the
-   settings Secret instead and use `${key}`.
+1. Add the key with a placeholder to
+   `config/secrets/secrets.sops.yaml.example`.
+2. `make secrets-init` fills generated values in the encrypted file. Use
+   `sops edit config/secrets/secrets.sops.yaml` for external values.
+3. Use `${key}` in the per-service Secret template under `kubernetes/` and add
+   the template to its component `kustomization.yaml`.
+4. Add the key to the table in `docs/configuration.md`.
 5. `make check`; `make flux-reconcile`.
 
 ## Add a Helm chart
@@ -85,7 +86,8 @@ tree encrypted to a temporary test key.
 ## Add a worker
 
 1. Add an entry under `workers` in the encrypted infrastructure file.
-2. `make tf-apply` with `iso_attached: true` for the new VM.
+2. Create the DHCP reservation for the new address, then `make tf-apply` with
+   `iso_attached: true` for the new VM.
 3. `make talos-config`, `make talos-apply`. Existing nodes are skipped. When
    `build/kubeconfig` exists, `talos-apply` runs `make workers-label`; otherwise
    run it after bootstrap.
@@ -99,7 +101,7 @@ tree encrypted to a temporary test key.
 
 ## Replace a worker
 
-1. Provision a new entry with a new name, IP and VM ID.
+1. Provision a new entry with a new name and VM ID.
 2. `make tf-apply`, `make talos-config`, `make talos-apply`, `make
    workers-label`.
 3. `make garage-init` adds the new node to the layout. Check `layout show`: the
@@ -135,7 +137,8 @@ not reuse the running Cluster name.
 
 1. `tofu -chdir=terraform output nodes` and read
    `build/talos/inventory/*.env`.
-2. Empty `NODE_DHCP_IP`: check DHCP, guest agent extension, VLAN.
+2. Node unreachable at `NODE_IP`: check the DHCP reservation, MAC address and
+   VLAN.
 3. Interface discovery failure: set `talos.interface`, re-run
    `make talos-config`.
 4. Install failure: Proxmox console, then `talosctl get disks --insecure`.

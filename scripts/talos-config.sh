@@ -3,6 +3,8 @@
 # OpenTofu and the encrypted Talos secrets bundle passed by sops exec-file.
 set -euo pipefail
 
+TALOSCTL=${TALOSCTL:-talosctl}
+
 # The talosconfig holds an os:admin client certificate and the machine configs
 # carry the cluster secrets and bootstrap token. Keep everything this script
 # writes private even when the caller's umask is permissive.
@@ -44,8 +46,8 @@ die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 render() {
   local src=$1 dst=$2 content var
   content=$(<"$src")
-  for var in DNS_DOMAIN POD_CIDR SERVICE_CIDR NAMESERVERS_YAML API_VIP INTERFACE \
-    NODE_NAME NODE_IP PREFIX_LENGTH GATEWAY LONGHORN_SERIAL GARAGE_SERIAL; do
+  for var in DNS_DOMAIN POD_CIDR SERVICE_CIDR API_VIP INTERFACE \
+    NODE_NAME LONGHORN_SERIAL GARAGE_SERIAL; do
     content=${content//\$\{$var\}/${!var-}}
   done
   printf '%s\n' "$content" >"$dst"
@@ -54,38 +56,28 @@ render() {
 discover_interface() {
   local ip=$1 out
   [[ -n "$ip" ]] || return 1
-  out=$(talosctl --insecure -n "$ip" get addresses -o yaml 2>/dev/null) || return 1
+  out=$("$TALOSCTL" --insecure -n "$ip" get addresses -o yaml 2>/dev/null) || return 1
   printf '%s\n' "$out" |
     grep -oE "[A-Za-z0-9_.-]+/${ip//./\\.}/[0-9]+" |
     head -n1 | cut -d/ -f1
 }
 
-nameservers_yaml=""
-for ns in $NAMESERVERS; do
-  nameservers_yaml+="  - address: $ns"$'\n'
-done
-nameservers_yaml=${nameservers_yaml%$'\n'}
-# shellcheck disable=SC2034  # referenced indirectly by render()
-NAMESERVERS_YAML=$nameservers_yaml
-
 # talosconfig for authenticated access after the machines are installed.
-if [[ ! -f "$build/talosconfig" ]]; then
-  echo "==> generating $build/talosconfig"
-  talosctl gen config "$CLUSTER_NAME" "$CLUSTER_ENDPOINT" \
-    --force \
-    --with-secrets "$secrets_file" \
-    --talos-version "$TALOS_VERSION" \
-    --kubernetes-version "$KUBERNETES_VERSION" \
-    --install-image "$INSTALLER_IMAGE" \
-    --install-disk "$INSTALL_DISK" \
-    --dns-domain "$DNS_DOMAIN" \
-    --with-docs=false \
-    --with-examples=false \
-    --output "$build/talosconfig" \
-    --output-types talosconfig
-else
-  echo "==> keeping existing $build/talosconfig"
-fi
+# Always regenerate it. A new Talos secrets bundle invalidates the old client
+# certificate, and keeping the old file makes 'make kubeconfig' fail later.
+echo "==> generating $build/talosconfig"
+"$TALOSCTL" gen config "$CLUSTER_NAME" "$CLUSTER_ENDPOINT" \
+  --force \
+  --with-secrets "$secrets_file" \
+  --talos-version "$TALOS_VERSION" \
+  --kubernetes-version "$KUBERNETES_VERSION" \
+  --install-image "$INSTALLER_IMAGE" \
+  --install-disk "$INSTALL_DISK" \
+  --dns-domain "$DNS_DOMAIN" \
+  --with-docs=false \
+  --with-examples=false \
+  --output "$build/talosconfig" \
+  --output-types talosconfig
 # talosctl creates the file as 0666 minus the umask, and --force keeps an
 # existing file's mode. Tighten it and any pre-existing copy explicitly.
 chmod 600 "$build/talosconfig"
@@ -93,7 +85,7 @@ chmod 600 "$build/talosconfig"
 rendered=0
 for node_env in "$inventory_dir"/*.env; do
   [[ -f "$node_env" ]] || continue
-  unset NODE_NAME NODE_ROLE NODE_IP NODE_DHCP_IP NODE_INTERFACE NODE_PROXMOX_NODE
+  unset NODE_NAME NODE_ROLE NODE_IP NODE_INTERFACE
   # shellcheck disable=SC1090
   source "$node_env"
 
@@ -101,17 +93,21 @@ for node_env in "$inventory_dir"/*.env; do
   out_dir=$patches_dir/$NODE_NAME
   mkdir -p "$out_dir"
 
-  interface=${NODE_INTERFACE:-}
-  if [[ -z "$interface" ]]; then
-    echo "==> discovering the management interface on $NODE_NAME (${NODE_DHCP_IP:-no DHCP address})"
-    for _ in $(seq 1 60); do
-      interface=$(discover_interface "$NODE_DHCP_IP" || true)
-      [[ -n "$interface" ]] && break
-      sleep 5
-    done
-    [[ -n "$interface" ]] || die "could not discover the interface on $NODE_NAME. Set talos.interface in config/infrastructure.sops.yaml (for example eth0) and re-run 'make talos-config'."
+  # Only control planes need the interface, and only for the Talos API VIP.
+  interface=""
+  if [[ "$NODE_ROLE" == "controlplane" && -n "$API_VIP" ]]; then
+    interface=${NODE_INTERFACE:-}
+    if [[ -z "$interface" ]]; then
+      echo "==> discovering the management interface on $NODE_NAME ($NODE_IP)"
+      for _ in $(seq 1 60); do
+        interface=$(discover_interface "$NODE_IP" || true)
+        [[ -n "$interface" ]] && break
+        sleep 5
+      done
+      [[ -n "$interface" ]] || die "could not discover the interface on $NODE_NAME. Set talos.interface in config/infrastructure.sops.yaml (for example eth0) and re-run 'make talos-config'."
+    fi
+    echo "==> $NODE_NAME uses interface $interface"
   fi
-  echo "==> $NODE_NAME uses interface $interface"
   # shellcheck disable=SC2034  # referenced indirectly by render()
   INTERFACE=$interface
 
@@ -121,9 +117,11 @@ for node_env in "$inventory_dir"/*.env; do
   patch_args=(--config-patch "@$out_dir/common.yaml" --config-patch "@$out_dir/node.yaml")
 
   if [[ "$NODE_ROLE" == "controlplane" ]]; then
+    render talos/patches/controlplane.yaml.tmpl "$out_dir/role.yaml"
+    patch_args+=(--config-patch "@$out_dir/role.yaml")
     if [[ -n "$API_VIP" ]]; then
-      render talos/patches/controlplane.yaml.tmpl "$out_dir/role.yaml"
-      patch_args+=(--config-patch "@$out_dir/role.yaml")
+      render talos/patches/controlplane-vip.yaml.tmpl "$out_dir/vip.yaml"
+      patch_args+=(--config-patch "@$out_dir/vip.yaml")
     fi
   else
     render talos/patches/worker.yaml.tmpl "$out_dir/role.yaml"
@@ -131,7 +129,7 @@ for node_env in "$inventory_dir"/*.env; do
   fi
 
   echo "==> generating $build/talos/$NODE_NAME.yaml ($type)"
-  talosctl gen config "$CLUSTER_NAME" "$CLUSTER_ENDPOINT" \
+  "$TALOSCTL" gen config "$CLUSTER_NAME" "$CLUSTER_ENDPOINT" \
     --force \
     --with-secrets "$secrets_file" \
     --talos-version "$TALOS_VERSION" \
@@ -145,6 +143,10 @@ for node_env in "$inventory_dir"/*.env; do
     --output "$build/talos/$NODE_NAME.yaml" \
     --output-types "$type"
   chmod 600 "$build/talos/$NODE_NAME.yaml"
+
+  if ! "$TALOSCTL" validate -c "$build/talos/$NODE_NAME.yaml" -m metal >/dev/null; then
+    die "generated config for $NODE_NAME failed talosctl validate"
+  fi
 
   if [[ "$NODE_ROLE" == "worker" ]]; then
     grep -q 'kind: UserVolumeConfig' "$build/talos/$NODE_NAME.yaml" ||

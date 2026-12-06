@@ -7,6 +7,8 @@ spec:
   interval: 1h
   releaseName: external-dns
   targetNamespace: external-dns
+  dependsOn:
+    - name: traefik
   chart:
     spec:
       chart: external-dns

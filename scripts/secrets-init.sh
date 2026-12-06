@@ -7,68 +7,84 @@ repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$repo_root"
 
 command -v openssl >/dev/null 2>&1 || {
-  echo "missing openssl (required to generate the Garage RPC secret)" >&2
+  echo "missing openssl (required to generate secret values)" >&2
   exit 1
 }
 
 key_file=${SOPS_AGE_KEY_FILE:-"$HOME/.config/sops/age/keys.txt"}
 force=${FORCE:-0}
 
-# The GitOps settings Secret moved from kubernetes/clusters/main/settings/ to
-# config/gitops/. Refuse to generate a placeholder file while the old encrypted
-# copy still holds the real values.
-legacy_settings=kubernetes/clusters/main/settings/settings.sops.yaml
-if [[ -f "$legacy_settings" && ! -f config/gitops/settings.sops.yaml ]]; then
-  echo "ERROR: the settings Secret moved to config/gitops/." >&2
-  echo "       Move the encrypted file before running secrets-init:" >&2
-  echo "         mkdir -p config/gitops" >&2
-  echo "         git mv $legacy_settings config/gitops/settings.sops.yaml" >&2
-  exit 1
-fi
-
-# Generated secrets are written to private temp locations and renamed into
-# place only after encryption and validation, so an interrupt cannot leave
-# plaintext at a tracked path. All temp locations are removed on every exit.
-plain_dir=""
+work_dir=$(mktemp -d "${TMPDIR:-/tmp}/secrets-init.XXXXXX")
 secrets_tmp_dir=""
-rpc_plain_dir=""
-rpc_tmp_dir=""
+talos_tmp_dir=""
 cleanup() {
-  if [[ -n "$plain_dir" ]]; then
-    rm -rf "$plain_dir"
-  fi
-  if [[ -n "$secrets_tmp_dir" ]]; then
-    rm -rf "$secrets_tmp_dir"
-  fi
-  if [[ -n "$rpc_plain_dir" ]]; then
-    rm -rf "$rpc_plain_dir"
-  fi
-  if [[ -n "$rpc_tmp_dir" ]]; then
-    rm -rf "$rpc_tmp_dir"
-  fi
+  rm -rf "$work_dir"
+  [[ -z "$secrets_tmp_dir" ]] || rm -rf "$secrets_tmp_dir"
+  [[ -z "$talos_tmp_dir" ]] || rm -rf "$talos_tmp_dir"
 }
 trap cleanup EXIT
 
-# Generate values that must not stay as placeholders (the Garage RPC secret)
-# into a private temp directory, encrypt the result to a sibling temp file,
-# validate it, then rename it into place. The value is expanded by the shell, so
-# it never appears in a process argument, and no plaintext ever touches a
-# tracked path.
-encrypt_generated_secret() {
-  local src=$1 dst=$2 secret template plain output
-  if ! grep -q 'REPLACE_WITH_64_HEX_CHARS' "$src"; then
-    echo "ERROR: $src has no REPLACE_WITH_64_HEX_CHARS placeholder" >&2
-    return 1
-  fi
-  secret=$(openssl rand -hex 32)
-  template=$(<"$src")
-  rpc_plain_dir=$(mktemp -d "${TMPDIR:-/tmp}/garage-rpc.XXXXXX")
-  plain="$rpc_plain_dir/rpc-secret.yaml"
-  printf '%s\n' "${template//REPLACE_WITH_64_HEX_CHARS/$secret}" >"$plain"
-  chmod 600 "$plain"
-  # Ciphertext only; keep it next to the destination so the final mv is atomic.
-  rpc_tmp_dir=$(mktemp -d "$(dirname "$dst")/.rpc-secret.tmp.XXXXXX")
-  output="$rpc_tmp_dir/rpc-secret.sops.yaml"
+generated_count=0
+encrypted=0
+skipped=0
+
+# Generate a value for a locally created secret. External credentials
+# (Cloudflare API token, Technitium TSIG secret, Proxmox token) are not
+# generated; they must come from those services.
+generated_value() {
+  local key=$1
+  case "$key" in
+    *_s3_access_key_id|*_s3_access_key)
+      printf 'GK%s\n' "$(openssl rand -hex 12)"
+      ;;
+    *_s3_secret_access_key|*_s3_secret_key)
+      openssl rand -hex 32
+      ;;
+    *_password|garage_rpc_secret)
+      openssl rand -hex 32
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
+# Print every stringData key in an example file, one per line.
+example_keys() {
+  awk '
+    /^stringData:[[:space:]]*$/ { in_data=1; next }
+    in_data && /^[^[:space:]]/ { in_data=0 }
+    in_data && /^[[:space:]]{2}[A-Za-z0-9_]+:/ {
+      sub(/^[[:space:]]{2}/, "")
+      sub(/:.*/, "")
+      print
+    }
+  ' "$1"
+}
+
+# Replace empty or REPLACE_WITH_* values in a plaintext example.
+render_generated_secrets() {
+  local src=$1 dst=$2 line key value
+  : >"$dst"
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    if [[ "$line" =~ ^([[:space:]]{2})([A-Za-z0-9_]+):[[:space:]]*(.*)$ ]]; then
+      key=${BASH_REMATCH[2]}
+      if [[ -z "${BASH_REMATCH[3]}" || "${BASH_REMATCH[3]}" == REPLACE_WITH_* ]]; then
+        if value=$(generated_value "$key"); then
+          line="${BASH_REMATCH[1]}${key}: ${value}"
+          generated_count=$((generated_count + 1))
+        fi
+      fi
+    fi
+    printf '%s\n' "$line" >>"$dst"
+  done <"$src"
+}
+
+# Encrypt a plaintext YAML file to dst, validate it, then move it into place.
+encrypt_secrets_file() {
+  local plain=$1 dst=$2 output
+  secrets_tmp_dir=$(mktemp -d "$(dirname "$dst")/.secrets.tmp.XXXXXX")
+  output="$secrets_tmp_dir/secrets.sops.yaml"
   if ! sops --encrypt --input-type yaml --output-type yaml \
     --filename-override "$dst" --output "$output" "$plain"; then
     echo "ERROR: failed to encrypt $dst" >&2
@@ -79,9 +95,29 @@ encrypt_generated_secret() {
     return 1
   fi
   mv -f "$output" "$dst"
-  rm -rf "$rpc_plain_dir" "$rpc_tmp_dir"
-  rpc_plain_dir=""
-  rpc_tmp_dir=""
+  rm -rf "$secrets_tmp_dir"
+  secrets_tmp_dir=""
+}
+
+# Fill empty or placeholder values in an existing encrypted Secret without
+# writing plaintext to a tracked path.
+fill_existing_secrets() {
+  local file=$1 example=$2 key current value
+  if ! sops decrypt "$file" >/dev/null 2>&1; then
+    echo "ERROR: cannot decrypt $file with $key_file" >&2
+    echo "       Set SOPS_AGE_KEY_FILE to the matching age key." >&2
+    return 1
+  fi
+  while IFS= read -r key; do
+    current=$(sops decrypt --extract "[\"stringData\"][\"$key\"]" "$file" 2>/dev/null || true)
+    if [[ -z "$current" || "$current" == REPLACE_WITH_* || "$current" == "null" ]]; then
+      if value=$(generated_value "$key"); then
+        printf '"%s"' "$value" | sops set --value-stdin "$file" "[\"stringData\"][\"$key\"]" >/dev/null
+        echo "==> generated $key"
+        generated_count=$((generated_count + 1))
+      fi
+    fi
+  done < <(example_keys "$example")
 }
 
 mkdir -p "$(dirname "$key_file")"
@@ -110,9 +146,9 @@ fi
 recipient=$(age-keygen -y "$key_file")
 echo "==> age recipient: $recipient"
 
-if grep -q 'REPLACE_WITH_YOUR_AGE_PUBLIC_KEY' .sops.yaml; then
+if grep -qE '^[[:space:]]*age:[[:space:]]*REPLACE_WITH_YOUR_AGE_PUBLIC_KEY[[:space:]]*$' .sops.yaml; then
   tmp=$(mktemp)
-  sed "s|REPLACE_WITH_YOUR_AGE_PUBLIC_KEY|$recipient|g" .sops.yaml >"$tmp"
+  sed -E "s|^([[:space:]]*age:[[:space:]]*)REPLACE_WITH_YOUR_AGE_PUBLIC_KEY[[:space:]]*\$|\1$recipient|" .sops.yaml >"$tmp"
   mv "$tmp" .sops.yaml
   echo "==> .sops.yaml updated"
 elif ! grep -q "$recipient" .sops.yaml; then
@@ -121,8 +157,6 @@ elif ! grep -q "$recipient" .sops.yaml; then
   exit 1
 fi
 
-encrypted=0
-skipped=0
 while IFS= read -r -d '' src; do
   dst="${src%.example}"
   if [[ -f "$dst" && "$force" != "1" ]]; then
@@ -131,20 +165,33 @@ while IFS= read -r -d '' src; do
       echo "       Remove it and re-run, or rerun with FORCE=1 to regenerate it." >&2
       exit 1
     fi
-    echo "==> exists, skipping $dst (FORCE=1 to replace)"
-    skipped=$((skipped + 1))
-    continue
-  fi
-  if [[ "$dst" == "config/secrets/secrets.sops.yaml" ]]; then
-    # A node-visible placeholder would let Garage bind nodes with a known
-    # secret; generate a fresh 32-byte value on first creation.
-    if ! encrypt_generated_secret "$src" "$dst"; then
+    if ! sops decrypt "$dst" >/dev/null 2>&1; then
+      echo "ERROR: $dst is encrypted to a different age key." >&2
+      echo "       Restore the matching key, or replace it from its example with:" >&2
+      echo "         FORCE=1 make secrets-init" >&2
+      echo "       FORCE=1 overwrites every existing encrypted file." >&2
       exit 1
     fi
+    if [[ "$dst" == "config/secrets/secrets.sops.yaml" ]]; then
+      echo "==> filling generated placeholders in $dst"
+      fill_existing_secrets "$dst" "$src"
+    else
+      echo "==> exists, skipping $dst (FORCE=1 to replace)"
+      skipped=$((skipped + 1))
+    fi
+    continue
+  fi
+
+  if [[ "$dst" == "config/secrets/secrets.sops.yaml" ]]; then
+    plain="$work_dir/secrets.yaml"
+    render_generated_secrets "$src" "$plain"
+    chmod 600 "$plain"
+    encrypt_secrets_file "$plain" "$dst"
     echo "==> encrypted $dst"
     encrypted=$((encrypted + 1))
     continue
   fi
+
   cp "$src" "$dst"
   if ! sops --encrypt --in-place "$dst"; then
     rm -f "$dst"
@@ -153,11 +200,10 @@ while IFS= read -r -d '' src; do
   fi
   echo "==> encrypted $dst"
   encrypted=$((encrypted + 1))
-done < <(find config kubernetes -type f -name '*.sops.yaml.example' -print0)
+done < <(find config -type f -name '*.sops.yaml.example' -print0)
 
 if [[ ! -f talos/secrets.sops.yaml || "$force" = "1" ]]; then
-  plain_dir=$(mktemp -d "${TMPDIR:-/tmp}/talos-secrets.XXXXXX")
-  plain="$plain_dir/secrets.yaml"
+  plain="$work_dir/talos-secrets.yaml"
   echo "==> generating Talos secrets bundle"
   talosctl gen secrets -o "$plain"
   chmod 600 "$plain"
@@ -165,8 +211,8 @@ if [[ ! -f talos/secrets.sops.yaml || "$force" = "1" ]]; then
   # Encrypt into a sibling temp directory and rename into place. The override
   # makes sops match the talos/*.sops.yaml creation rule, so the whole document
   # is encrypted with the same rules as before.
-  secrets_tmp_dir=$(mktemp -d talos/.secrets-tmp.XXXXXX)
-  tmp_secrets="$secrets_tmp_dir/secrets.sops.yaml"
+  talos_tmp_dir=$(mktemp -d talos/.secrets-tmp.XXXXXX)
+  tmp_secrets="$talos_tmp_dir/secrets.sops.yaml"
   if ! sops --encrypt --input-type yaml --output-type yaml \
     --filename-override talos/secrets.sops.yaml \
     --output "$tmp_secrets" "$plain"; then
@@ -178,13 +224,14 @@ if [[ ! -f talos/secrets.sops.yaml || "$force" = "1" ]]; then
     exit 1
   fi
   mv -f "$tmp_secrets" talos/secrets.sops.yaml
-  rm -rf "$secrets_tmp_dir"
-  secrets_tmp_dir=""
+  rm -rf "$talos_tmp_dir"
+  talos_tmp_dir=""
   echo "==> encrypted talos/secrets.sops.yaml"
 else
   if ! sops --decrypt talos/secrets.sops.yaml >/dev/null 2>&1; then
-    echo "ERROR: talos/secrets.sops.yaml is not valid SOPS output." >&2
-    echo "       If it contains a plaintext bundle, remove it and re-run with FORCE=1." >&2
+    echo "ERROR: talos/secrets.sops.yaml cannot be decrypted with $key_file." >&2
+    echo "       Restore the matching key, or replace it with:" >&2
+    echo "         FORCE=1 make secrets-init" >&2
     exit 1
   fi
   echo "==> talos/secrets.sops.yaml exists, keeping it"
@@ -192,13 +239,15 @@ fi
 
 cat <<EOF
 
-Encrypted ${encrypted} example file(s), skipped ${skipped}.
+Encrypted ${encrypted} example file(s), skipped ${skipped}, generated ${generated_count} secret value(s).
 
 Next steps:
-  1. Edit the values (topology, settings, secrets) in the encrypted files:
-       make secrets-edit FILE=config/infrastructure.sops.yaml
-       make secrets-edit FILE=config/gitops/settings.sops.yaml
-       make secrets-edit FILE=config/secrets/secrets.sops.yaml
+  1. Review the encrypted files. Values generated on this run are filled in;
+     skipped files keep their existing values. Enter the external credentials
+     (Cloudflare API token and Technitium TSIG secret) with:
+       sops edit config/secrets/secrets.sops.yaml
+       sops edit config/infrastructure.sops.yaml
+       sops edit config/gitops/settings.sops.yaml
   2. After the cluster is up, assign the Garage layout and import the client
      keys from the substituted Secrets:
        make garage-init

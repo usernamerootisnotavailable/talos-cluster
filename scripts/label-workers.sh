@@ -22,7 +22,7 @@ labeled=0
 
 for node_env in "$inventory_dir"/*.env; do
   [[ -f "$node_env" ]] || continue
-  unset NODE_NAME NODE_ROLE NODE_IP NODE_DHCP_IP NODE_INTERFACE NODE_PROXMOX_NODE
+  unset NODE_NAME NODE_ROLE NODE_IP
   # shellcheck disable=SC1090
   source "$node_env"
   [[ "$NODE_ROLE" == "worker" ]] || continue
